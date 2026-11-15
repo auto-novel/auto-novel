@@ -165,7 +165,7 @@ describe('createPiAiCompletion', () => {
         reasoning: { effort: 'high' },
       },
     });
-    expect(result.text).toBe('#1:译文');
+    expect(result).toMatchObject({ text: '#1:译文', reasoning: 'internal' });
   });
 
   it('Anthropic 提取顶层 system 并解析 text/thinking 块', async () => {

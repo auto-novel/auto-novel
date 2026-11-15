@@ -2,8 +2,7 @@ import type {
   Logger,
   PromptBuilder,
   PromptContext,
-  TranslationText,
-  TranslationExecution,
+  TranslationCache,
   Translator,
 } from '@/types';
 import { translatorLoads } from '@/scheduling';
@@ -19,13 +18,15 @@ import { TranslationRejected } from '@/errors';
 import { createOpenAiPromptBuilder } from './llm-prompt';
 import { createTranslationCacheKey } from '@/segment/cache';
 import { SegmentExecutor } from '@/segment/executor';
+import { ChapterExecutor, type ChapterOptions } from './chapter-executor';
 
 import {
   resolveOpenAiProfile,
   type OpenAiProfileSelection,
 } from './llm-profiles';
 
-export type OpenAiTranslatorConfig = SegmentExecutorOptions & {
+export type OpenAiSegmentConfig = SegmentExecutorOptions & {
+  strategy?: 'segment';
   endpoint: string;
   key: string;
   model: string;
@@ -35,8 +36,30 @@ export type OpenAiTranslatorConfig = SegmentExecutorOptions & {
   log?: Logger;
 };
 
+export type OpenAiTranslatorConfig =
+  | OpenAiSegmentConfig
+  | (ChapterOptions & { strategy: 'chapter'; cache?: TranslationCache });
+
 export class OpenAiTranslator implements Translator {
   readonly trusted = true;
+  readonly translate: Translator['translate'];
+
+  constructor(config: OpenAiTranslatorConfig) {
+    if (config.strategy === 'chapter') {
+      const executor = new ChapterExecutor(config);
+      translatorLoads.set(this, executor);
+      this.translate = (text, execution) => executor.translate(text, execution);
+    } else {
+      const executor = new SegmentExecutor(config);
+      const backend = new OpenAiSegmentBackend(config, this.trusted);
+      translatorLoads.set(this, executor);
+      this.translate = (text, execution) =>
+        executor.translate(backend, text, execution);
+    }
+  }
+}
+
+export class OpenAiSegmentBackend implements SegmentBackend {
   private endpoint: string;
   private key: string;
   private protocol: PiAiProtocol;
@@ -46,12 +69,11 @@ export class OpenAiTranslator implements Translator {
   private readonly sessionId = randomUUID();
   private promptBuilder: PromptBuilder;
   readonly log: Logger;
-  private readonly executor: SegmentExecutor;
-  private readonly backend: SegmentBackend;
 
-  constructor(config: OpenAiTranslatorConfig) {
-    this.executor = new SegmentExecutor(config);
-    translatorLoads.set(this, this.executor);
+  constructor(
+    config: OpenAiSegmentConfig,
+    private readonly trusted: boolean,
+  ) {
     this.endpoint = config.endpoint;
     this.key = config.key;
     const profile = resolveOpenAiProfile(config.profile);
@@ -61,12 +83,6 @@ export class OpenAiTranslator implements Translator {
     this.reasoningEffort = profile.reasoningEffort;
     this.promptBuilder = config.promptBuilder ?? createOpenAiPromptBuilder();
     this.log = config.log ?? (() => {});
-    this.backend = {
-      log: this.log,
-      translate: (request) => this.translateSegment(request),
-      fallback: (request) => this.fallback(request),
-      getCacheKey: (input) => this.getCacheKey(input),
-    };
     this.log(`请求思考强度：${this.reasoningEffort}`);
   }
 
@@ -83,11 +99,7 @@ export class OpenAiTranslator implements Translator {
     );
   }
 
-  translate(text: TranslationText, execution: TranslationExecution) {
-    return this.executor.translate(this.backend, text, execution);
-  }
-
-  async translateSegment({
+  async translate({
     lines,
     context,
     signal,

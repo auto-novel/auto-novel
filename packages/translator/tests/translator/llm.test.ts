@@ -11,7 +11,8 @@ import { TranslationRejected } from '../../src/errors';
 import { TRANSLATION_RETRIES } from '../../src/segment/attempt';
 import {
   OpenAiTranslator,
-  type OpenAiTranslatorConfig,
+  OpenAiSegmentBackend,
+  type OpenAiSegmentConfig,
 } from '../../src/translator/llm';
 import * as client from '../../src/translator/llm-client';
 
@@ -19,13 +20,14 @@ const execution = () => ({
   signal: new AbortController().signal,
   onProgress: () => {},
 });
-const createTranslator = (config: Partial<OpenAiTranslatorConfig> = {}) =>
-  new OpenAiTranslator({
-    endpoint: 'https://api.example.test',
-    key: 'test-key',
-    model: 'model-1',
-    ...config,
-  });
+const segmentConfig = (config: Partial<OpenAiSegmentConfig> = {}) => ({
+  endpoint: 'https://api.example.test',
+  key: 'test-key',
+  model: 'model-1',
+  ...config,
+});
+const createTranslator = (config?: Partial<OpenAiSegmentConfig>) =>
+  new OpenAiTranslator(segmentConfig(config));
 
 describe('OpenAiTranslator', () => {
   beforeEach(() => {
@@ -72,15 +74,21 @@ describe('OpenAiTranslator', () => {
     const build = vi.fn(() => messages);
     const parseAnswer = vi.fn(() => ['译文']);
     const log = vi.fn();
-    const translator = createTranslator({
-      profile: { id: 'openai-responses', values: { reasoning_effort: 'high' } },
-      promptBuilder: { build, parseAnswer },
-      log,
-    });
+    const backend = new OpenAiSegmentBackend(
+      segmentConfig({
+        profile: {
+          id: 'openai-responses',
+          values: { reasoning_effort: 'high' },
+        },
+        promptBuilder: { build, parseAnswer },
+        log,
+      }),
+      true,
+    );
     const context = { previousSource: '前文' };
     const signal = new AbortController().signal;
     await expect(
-      translator.translateSegment({
+      backend.translate({
         lines: ['原文'],
         context,
         signal,
@@ -118,16 +126,19 @@ describe('OpenAiTranslator', () => {
 
   it('解析失败保留原始异常并归类为 lines', async () => {
     const error = new Error('无法解析编号');
-    const translator = createTranslator({
-      promptBuilder: {
-        build: () => [],
-        parseAnswer: () => {
-          throw error;
+    const backend = new OpenAiSegmentBackend(
+      segmentConfig({
+        promptBuilder: {
+          build: () => [],
+          parseAnswer: () => {
+            throw error;
+          },
         },
-      },
-    });
+      }),
+      true,
+    );
     await expect(
-      translator.translateSegment({ lines: ['原文'], attempt: 0 }),
+      backend.translate({ lines: ['原文'], attempt: 0 }),
     ).rejects.toMatchObject({ kind: 'lines', cause: error });
   });
 
@@ -135,7 +146,7 @@ describe('OpenAiTranslator', () => {
     vi.mocked(client.createPiAiCompletion).mockResolvedValue({ text: '译文' });
     const translator = createTranslator();
     const fallback = vi
-      .spyOn(translator, 'fallback')
+      .spyOn(OpenAiSegmentBackend.prototype, 'fallback')
       .mockResolvedValue(['译文']);
     await expect(
       translator.translate({ lines: ['原文'] }, execution()),
@@ -151,7 +162,7 @@ describe('OpenAiTranslator', () => {
       new TranslationRejected('request', 'temporary failure'),
     );
     const translator = createTranslator();
-    const fallback = vi.spyOn(translator, 'fallback');
+    const fallback = vi.spyOn(OpenAiSegmentBackend.prototype, 'fallback');
     await expect(
       translator.translate({ lines: ['原文'] }, execution()),
     ).resolves.toEqual(['译文']);
