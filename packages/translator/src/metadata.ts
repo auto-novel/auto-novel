@@ -9,3 +9,14 @@ export type {
   ProfileValues,
 } from './translator/llm-profiles';
 export { allowModels } from './translator/sakura-prompt';
+export {
+  harnessPresets,
+  findHarnessPresetGroup,
+  getHarnessModelPreset,
+} from './translator/harness-presets';
+export type {
+  HarnessOutputFormat,
+  HarnessPreset,
+  HarnessPresetGroup,
+  HarnessPresetId,
+} from './translator/harness-presets';

@@ -1,6 +1,11 @@
 import type { Glossary } from './Glossary';
 import type { TranslatorConfig } from '@auto-novel/translator';
-import type { OpenAiProfileSelection } from '@auto-novel/translator/metadata';
+import {
+  type OpenAiProfileSelection,
+  type HarnessPresetId,
+  findHarnessPresetGroup,
+  getHarnessModelPreset,
+} from '@auto-novel/translator/metadata';
 
 export type TranslatorId = 'sakura' | 'youdao' | 'gpt';
 
@@ -18,7 +23,10 @@ export interface GptWorker {
 export interface GptPipelineWorker extends GptWorker {
   concurrency: number;
   profile?: OpenAiProfileSelection;
+  preset?: TranslatorPresetId;
 }
+
+export type TranslatorPresetId = 'general' | HarnessPresetId;
 
 export interface SakuraWorker {
   id: string;
@@ -43,6 +51,15 @@ export function toTranslatorConfig(
     };
   }
   const gpt = worker as GptPipelineWorker;
+  const preset = findHarnessPresetGroup(gpt.preset);
+  if (preset) {
+    return {
+      kind: 'harness',
+      preset: getHarnessModelPreset(preset, gpt.model),
+      key: gpt.key,
+      requestConcurrency: gpt.concurrency ?? 1,
+    };
+  }
   return {
     kind: 'openai',
     endpoint: gpt.endpoint,
