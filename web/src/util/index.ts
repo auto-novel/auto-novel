@@ -233,6 +233,73 @@ export const lazy = <T>(factory: () => T) => {
   };
 };
 
+type BlockOnceState = {
+  original: (...args: any[]) => any;
+  blocked: (...args: any[]) => undefined;
+  timer: ReturnType<typeof setTimeout>;
+};
+
+const blockOnceStates = new WeakMap<object, Map<string, BlockOnceState>>();
+
+export function blockOnce<T extends (...args: any[]) => any>(
+  target: Record<string, any>,
+  key: string,
+  timeout: number,
+) {
+  let states = blockOnceStates.get(target);
+  const current = states?.get(key);
+
+  if (current && target[key] === current.blocked) {
+    clearTimeout(current.timer);
+    current.timer = setTimeout(
+      () => restoreBlockOnce(target, key, current),
+      timeout,
+    );
+    return;
+  }
+
+  if (current) {
+    clearTimeout(current.timer);
+    states?.delete(key);
+    if (states?.size === 0) {
+      blockOnceStates.delete(target);
+      states = undefined;
+    }
+  }
+
+  const original = target[key] as T;
+  const state: BlockOnceState = {
+    original,
+    blocked: (..._args: Parameters<T>): undefined => {
+      restoreBlockOnce(target, key, state);
+      return undefined;
+    },
+    timer: setTimeout(() => restoreBlockOnce(target, key, state), timeout),
+  };
+
+  states ??= new Map();
+  states.set(key, state);
+  blockOnceStates.set(target, states);
+  target[key] = state.blocked;
+}
+
+function restoreBlockOnce(
+  target: Record<string, any>,
+  key: string,
+  state: BlockOnceState,
+) {
+  clearTimeout(state.timer);
+
+  const states = blockOnceStates.get(target);
+  if (states?.get(key) !== state) return;
+
+  states.delete(key);
+  if (states.size === 0) blockOnceStates.delete(target);
+
+  if (target[key] !== state.blocked) return;
+  target[key] = state.original;
+}
+
 export * from './useHorizontalSwipe';
 export * from './useOpenCC';
 export * from './useShouldTopJob';
