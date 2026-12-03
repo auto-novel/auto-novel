@@ -62,7 +62,10 @@ watch([menuKey, isWideScreen], () => {
             </button>
           </template>
           <template #actions>
-            <BookshelfAddButton />
+            <div class="flex items-center gap-1">
+              <BookshelfAddButton />
+              <BookshelfMoreButton />
+            </div>
           </template>
           <template #body>
             <UScrollArea class="min-h-0 flex-1">
@@ -88,7 +91,10 @@ watch([menuKey, isWideScreen], () => {
     <BookshelfLocal v-else :favored-id="favoredId" />
     <template v-if="isWideScreen" #aside>
       <section-header title="收藏夹">
-        <BookshelfAddButton />
+        <div class="flex items-center gap-1">
+          <BookshelfAddButton />
+          <BookshelfMoreButton />
+        </div>
       </section-header>
       <bookshelf-menu :value="menuKey" class="min-h-0" />
     </template>
