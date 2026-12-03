@@ -6,10 +6,12 @@ import com.mongodb.client.model.Filters.and
 import com.mongodb.client.model.Filters.eq
 import com.mongodb.client.model.Projections.*
 import com.mongodb.client.model.ReplaceOptions
+import com.mongodb.client.model.Sorts.ascending
 import com.mongodb.client.model.Sorts.descending
 import com.mongodb.client.model.Filters
 import infra.*
 import infra.common.FavoredNovelListSort
+import infra.common.FavoredNovelExport
 import infra.common.Page
 import infra.common.emptyPage
 import infra.web.WebNovelFavoriteDbModel
@@ -20,6 +22,7 @@ import infra.web.WebNovelFilter
 import infra.web.WebNovelTocItem
 import infra.web.WebNovelType
 import kotlinx.coroutines.flow.firstOrNull
+import kotlinx.coroutines.flow.toList
 import kotlinx.datetime.Clock
 import kotlinx.datetime.Instant
 import kotlinx.serialization.Contextual
@@ -40,6 +43,23 @@ class WebNovelFavoredRepository(
         mongo.database.getCollection<WebNovelFavoriteDbModel>(
             MongoCollectionNames.WEB_FAVORITE,
         )
+
+    suspend fun exportFavoredNovels(
+        userId: String,
+        favoredIds: List<String>,
+    ): List<FavoredNovelExport> {
+        if (favoredIds.isEmpty()) return emptyList()
+        return userFavoredWebCollection.aggregate<FavoredNovelExport>(
+            match(and(
+                eq(WebNovelFavoriteDbModel::userId.field(), ObjectId(userId)),
+                Filters.`in`(WebNovelFavoriteDbModel::favoredId.field(), favoredIds),
+            )),
+            sort(ascending(WebNovelFavoriteDbModel::createAt.field(), "_id")),
+            webFavoredExportLookup(),
+            unwind("\$novel"),
+            project(fields(excludeId(), include("favoredId", "novel"))),
+        ).toList()
+    }
 
     suspend fun getFavoredId(
         userId: String,
@@ -316,6 +336,21 @@ internal data class FavoredNovelLookup(
             updateAt = updateAt,
         )
 }
+
+internal fun webFavoredExportLookup(): Bson = Document(
+    "\$lookup",
+    Document()
+        .append("from", MongoCollectionNames.WEB_NOVEL)
+        .append("localField", WebNovelFavoriteDbModel::novelId.field())
+        .append("foreignField", WebNovel::id.field())
+        .append("pipeline", listOf(project(fields(
+            excludeId(),
+            include(WebNovel::providerId.field(), WebNovel::titleZh.field()),
+            computed("novelId", "\$${WebNovel::novelId.field()}"),
+            computed("title", "\$${WebNovel::titleJp.field()}"),
+        ))))
+        .append("as", "novel"),
+)
 
 private fun favoredNovelLookup(): Bson =
     // Aggregates.lookup 没有 (from, localField, foreignField, pipeline, as) 重载，

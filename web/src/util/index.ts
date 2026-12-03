@@ -2,10 +2,12 @@ import { get } from 'lodash-es';
 
 export const downloadFile = (filename: string, blob: Blob) => {
   const el = document.createElement('a');
-  el.href = URL.createObjectURL(blob);
+  const url = URL.createObjectURL(blob);
+  el.href = url;
   el.target = '_blank';
   el.download = filename;
   el.click();
+  setTimeout(() => URL.revokeObjectURL(url), 60_000);
 };
 
 export const querySearch = <T>(

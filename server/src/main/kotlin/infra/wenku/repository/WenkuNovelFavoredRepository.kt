@@ -2,23 +2,43 @@ package infra.wenku.repository
 
 import com.mongodb.client.model.Aggregates.*
 import com.mongodb.client.model.Facet
+import com.mongodb.client.model.Filters
 import com.mongodb.client.model.Filters.and
 import com.mongodb.client.model.Filters.eq
 import com.mongodb.client.model.Projections.*
 import com.mongodb.client.model.ReplaceOptions
+import com.mongodb.client.model.Sorts.ascending
 import com.mongodb.client.model.Sorts.descending
 import infra.*
 import infra.common.FavoredNovelListSort
+import infra.common.FavoredNovelExport
 import infra.common.Page
 import infra.common.emptyPage
 import infra.wenku.WenkuNovelFavoriteDbModel
 import infra.wenku.WenkuNovel
 import infra.wenku.WenkuNovelListItem
 import kotlinx.coroutines.flow.firstOrNull
+import kotlinx.coroutines.flow.toList
 import kotlinx.datetime.Clock
 import kotlinx.datetime.Instant
 import kotlinx.serialization.Serializable
+import org.bson.Document
+import org.bson.conversions.Bson
 import org.bson.types.ObjectId
+
+internal fun wenkuFavoredExportLookup(): Bson = Document(
+    "\$lookup",
+    Document()
+        .append("from", MongoCollectionNames.WENKU_NOVEL)
+        .append("localField", WenkuNovelFavoriteDbModel::novelId.field())
+        .append("foreignField", WenkuNovel::id.field())
+        .append("pipeline", listOf(project(fields(
+            excludeId(),
+            include(WenkuNovel::title.field(), WenkuNovel::titleZh.field()),
+            computed("novelId", Document("\$toString", "\$${WenkuNovel::id.field()}")),
+        ))))
+        .append("as", "novel"),
+)
 
 class WenkuNovelFavoredRepository(
     mongo: MongoClient,
@@ -27,6 +47,23 @@ class WenkuNovelFavoredRepository(
         mongo.database.getCollection<WenkuNovelFavoriteDbModel>(
             MongoCollectionNames.WENKU_FAVORITE,
         )
+
+    suspend fun exportFavoredNovels(
+        userId: String,
+        favoredIds: List<String>,
+    ): List<FavoredNovelExport> {
+        if (favoredIds.isEmpty()) return emptyList()
+        return userFavoredWenkuCollection.aggregate<FavoredNovelExport>(
+            match(and(
+                eq(WenkuNovelFavoriteDbModel::userId.field(), ObjectId(userId)),
+                Filters.`in`(WenkuNovelFavoriteDbModel::favoredId.field(), favoredIds),
+            )),
+            sort(ascending(WenkuNovelFavoriteDbModel::createAt.field(), "_id")),
+            wenkuFavoredExportLookup(),
+            unwind("\$novel"),
+            project(fields(excludeId(), include("favoredId", "novel"))),
+        ).toList()
+    }
 
     suspend fun getFavoredId(
         userId: String,

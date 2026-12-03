@@ -6,6 +6,7 @@ import { MoreVertOutlined } from '@vicons/material';
 
 import { FavoredRepo } from '@/stores';
 import { useBookshelfLocalStore } from '../BookshelfLocalStore';
+import { exportFavored } from '../exportFavored';
 
 const { id, type, title } = defineProps<{
   id: string;
@@ -19,23 +20,44 @@ const store = useBookshelfLocalStore();
 const getOptions = () => {
   if (id === 'all') {
     return [];
-  } else if (id === 'default') {
-    return [{ label: '编辑信息', key: 'edit' }];
-  } else {
-    return [
-      { label: '编辑信息', key: 'edit' },
-      { label: '删除', key: 'delete' },
-    ];
   }
+  return [
+    { label: '编辑信息', key: 'edit' },
+    ...(type !== 'local'
+      ? [
+          { label: '导出 TXT', key: 'txt' },
+          { label: '导出 JSON', key: 'json' },
+        ]
+      : []),
+    ...(id !== 'default' ? [{ label: '删除', key: 'delete' }] : []),
+  ];
 };
 
 const options = getOptions();
+const exporting = ref(false);
+
+const onExport = async (format: 'txt' | 'json') => {
+  if (type === 'local' || exporting.value) return;
+  exporting.value = true;
+  try {
+    await Toast.promise(exportFavored({ type, favoredId: id, format }), {
+      success: '收藏夹导出成功',
+      error: (reason) => getApiErrorMessage(reason, '收藏夹导出失败'),
+    });
+  } catch {
+    // 错误由 Toast 展示。
+  } finally {
+    exporting.value = false;
+  }
+};
 
 const onSelect = (key: string) => {
   if (key === 'edit') {
     showEditModal.value = true;
   } else if (key === 'delete') {
     showDeleteModal.value = true;
+  } else if (key === 'txt' || key === 'json') {
+    void requireLogin(() => onExport(key))();
   }
 };
 
@@ -104,6 +126,7 @@ const requireLogin = useRequireLogin();
           options.map((option) => ({
             label: option.label,
             color: option.key === 'delete' ? ('error' as const) : undefined,
+            disabled: exporting,
             onSelect: () => onSelect(option.key),
           }))
         "
