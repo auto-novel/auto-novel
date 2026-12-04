@@ -337,22 +337,18 @@ internal data class FavoredNovelLookup(
         )
 }
 
-internal fun webFavoredExportLookup(): Bson = Document(
-    "\$lookup",
-    Document()
-        .append("from", MongoCollectionNames.WEB_NOVEL)
-        .append("localField", WebNovelFavoriteDbModel::novelId.field())
-        .append("foreignField", WebNovel::id.field())
-        .append("pipeline", listOf(project(fields(
-            excludeId(),
-            include(WebNovel::providerId.field(), WebNovel::titleZh.field()),
-            computed("novelId", "\$${WebNovel::novelId.field()}"),
-            computed("title", "\$${WebNovel::titleJp.field()}"),
-        ))))
-        .append("as", "novel"),
+internal fun webFavoredExportLookup(): Bson = favoredNovelLookup(
+    listOf(project(fields(
+        excludeId(),
+        include(WebNovel::providerId.field(), WebNovel::titleZh.field()),
+        computed("novelId", "\$${WebNovel::novelId.field()}"),
+        computed("title", "\$${WebNovel::titleJp.field()}"),
+    )))
 )
 
-private fun favoredNovelLookup(): Bson =
+private fun favoredNovelLookup(
+    pipeline: List<Bson> = favoredNovelLookupProjectionPipeline(),
+): Bson =
     // Aggregates.lookup 没有 (from, localField, foreignField, pipeline, as) 重载，
     // 用 Document 构造 MongoDB 5.0+ 支持的 localField + pipeline 形态。
     Document(
@@ -361,7 +357,7 @@ private fun favoredNovelLookup(): Bson =
             .append("from", MongoCollectionNames.WEB_NOVEL)
             .append("localField", WebNovelFavoriteDbModel::novelId.field())
             .append("foreignField", WebNovel::id.field())
-            .append("pipeline", favoredNovelLookupProjectionPipeline())
+            .append("pipeline", pipeline)
             .append("as", "novel"),
     )
 
