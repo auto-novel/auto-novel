@@ -11,7 +11,7 @@ import {
   useReaderSettingStore,
   useWhoamiStore,
 } from '@/stores';
-import { checkIsMobile } from '@/util';
+import { blockOnce, checkIsMobile } from '@/util';
 import type { Result } from '@/util/result';
 import type { ReaderChapter } from './ReaderStore';
 import { useReaderStore } from './ReaderStore';
@@ -231,6 +231,8 @@ useScrollDetector((payload) => {
       currentChapterId.value = chapterId;
       targetChapterId.value = chapterId;
       chapterResult.value = chapter.result;
+      // WebkitLayout 会在路由变化时自动触发 scrollTo，因此这里阻止一次滚动
+      blockOnce(window, 'scrollTo', 100);
       updateChapter(chapterId, chapter.result, true);
     }
   }
