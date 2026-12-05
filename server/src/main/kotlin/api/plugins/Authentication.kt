@@ -1,5 +1,6 @@
 package api.plugins
 
+import api.HttpException
 import api.throwUnauthorized
 import com.auth0.jwt.JWT
 import com.auth0.jwt.algorithms.Algorithm
@@ -93,6 +94,12 @@ private fun User.createAtLeast(days: Int): Boolean =
 suspend fun User.checkCustomRule(block: suspend () -> Boolean): Boolean =
     atLeast(UserRole.Admin) || block()
 
+fun User.requireNotBanned() {
+    if (role == UserRole.Banned) {
+        throw HttpException(HttpStatusCode.Forbidden, "用户已被封禁")
+    }
+}
+
 fun User.requireAdmin() {
     if (!atLeast(UserRole.Admin)) {
         throwUnauthorized("当前账户没有权限执行此操作")
@@ -148,11 +155,7 @@ private val PostAuthenticationInterceptors = createRouteScopedPlugin(name = "Use
                     principal.getClaim("crat", Long::class)!!
                 ),
             )
-            if (user.role === UserRole.Banned) {
-                call.respond(HttpStatusCode.Unauthorized, "用户已被封禁")
-            } else {
-                call.attributes.put(AuthenticatedUserKey, user)
-            }
+            call.attributes.put(AuthenticatedUserKey, user)
         }
     }
 }
