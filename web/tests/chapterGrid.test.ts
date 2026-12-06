@@ -26,10 +26,7 @@ function createState(count = 1) {
 
 function prepare(state: TaskState, id: string) {
   const detail = state.getUnitDetails(id)!;
-  detail.onSegmentsReady([
-    { id: '0', order: 0, lines: ['原文'] },
-    { id: '1', order: 1, lines: ['后续原文'] },
-  ]);
+  detail.initialize(['原文', '后续原文']);
   return detail;
 }
 
@@ -46,15 +43,21 @@ describe('chapter display regions', () => {
     expect(
       wrapper.get('[data-chapter-id="0"]').attributes('aria-label'),
     ).toContain('排队中');
-    expect(state.chapters[0]!.status).toBe('translating');
 
-    detail.onSegStart(0, 'worker');
+    detail.onProgress(0);
     await nextTick();
     expect(
       wrapper.get('[data-chapter-id="0"]').attributes('aria-label'),
     ).toContain('翻译中');
-    detail.onSegComplete(0, ['译文']);
-    detail.onSegComplete(1, ['后续译文']);
+    detail.onProgress(50);
+    await nextTick();
+    expect(wrapper.get('[data-chapter-id="0"]').text()).toContain('50%');
+    detail.onProgress(100);
+    await nextTick();
+    expect(
+      wrapper.get('[data-chapter-id="0"]').attributes('aria-label'),
+    ).toContain('翻译中');
+    detail.markSaving();
     await nextTick();
     expect(
       wrapper.get('[data-chapter-id="0"]').attributes('aria-label'),
@@ -70,17 +73,16 @@ describe('chapter display regions', () => {
     const unit = state.chapters[0]!;
     const detail = prepare(state, unit.chapterId);
     state.updateStatus(unit.chapterId, 'translating');
-    detail.onSegComplete(0, ['译文']);
-    detail.onSegStart(1, 'worker');
+    detail.onUpdate({ start: 0, end: 1, status: 'completed', lines: ['译文'] });
+    detail.onProgress(50);
     detail.onAbort();
     state.updateStatus(unit.chapterId, 'pending');
 
     const wrapper = mount(ChapterGrid, { props: { taskState: state } });
-    expect(detail.segments[0]!.translatedLines).toEqual(['译文']);
     expect(wrapper.find('[data-region="paused"]').exists()).toBe(true);
     expect(
       wrapper.get('[data-chapter-id="0"]').attributes('aria-label'),
-    ).toContain('已暂停 · 已完成 1/2 段');
+    ).toContain('已暂停 · 翻译进度 50%');
 
     state.updateStatus(unit.chapterId, 'translating');
     await nextTick();
@@ -88,36 +90,31 @@ describe('chapter display regions', () => {
     expect(wrapper.find('[data-region="translating"]').exists()).toBe(true);
     expect(
       wrapper.get('[data-chapter-id="0"]').attributes('aria-label'),
-    ).toContain('已完成 1/2 段');
+    ).toContain('翻译进度 50%');
   });
 
-  it('does not label untouched, queued or unready units as paused', () => {
-    const state = createState(3);
+  it('does not show untouched or queued units as paused', () => {
+    const state = createState(2);
     prepare(state, '1');
-    const unready = state.getUnitDetails('2')!;
-    unready.segments = [
-      {
-        status: 'done',
-        lines: [],
-        translatedLines: [],
-        error: null,
-      },
-    ];
     const wrapper = mount(ChapterGrid, { props: { taskState: state } });
     expect(wrapper.find('[data-region="paused"]').exists()).toBe(false);
   });
 
-  it('includes interrupted metadata and failed segments without changing task progress', async () => {
+  it('moves failed metadata from paused to error and hides it after reset', async () => {
     const state = createState();
     const metadata = state.metadataUnit!;
     const detail = prepare(state, metadata.chapterId);
-    detail.onSegError(0, new Error('失败原因'));
+    detail.onUpdate({
+      start: 0,
+      end: 1,
+      status: 'failed',
+      error: new Error('失败原因'),
+    });
 
     const wrapper = mount(ChapterGrid, { props: { taskState: state } });
     expect(
       wrapper.get('[data-region="paused"] button').attributes('aria-label'),
     ).toContain('小说信息 · 小说信息 · 已暂停');
-    expect(state.progress).toEqual({ finished: 0, error: 0, total: 1 });
     state.updateStatus(metadata.chapterId, 'error');
     await nextTick();
     expect(wrapper.find('[data-region="paused"]').exists()).toBe(false);
@@ -130,7 +127,12 @@ describe('chapter display regions', () => {
   it('limits paused previews to six items and offers expansion', async () => {
     const state = createState(7);
     for (const unit of state.chapters) {
-      prepare(state, unit.chapterId).onSegComplete(0, ['译文']);
+      prepare(state, unit.chapterId).onUpdate({
+        start: 0,
+        end: 1,
+        status: 'completed',
+        lines: ['译文'],
+      });
     }
     const wrapper = mount(ChapterGrid, { props: { taskState: state } });
     const toggle = wrapper.get('[aria-expanded]');

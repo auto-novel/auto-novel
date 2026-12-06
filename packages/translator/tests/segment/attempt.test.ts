@@ -3,20 +3,20 @@ import { describe, expect, it, vi } from 'vite-plus/test';
 import {
   attemptTranslation,
   TRANSLATION_RETRIES,
-} from '../src/pipeline/attempt';
-import { TranslationRejected } from '../src/errors';
-import type { TranslateRequest } from '../src/types';
+} from '../../src/segment/attempt';
+import { TranslationRejected } from '../../src/errors';
+import type { SegmentTranslateRequest } from '../../src/segment/types';
 
 const request = { lines: ['甲', '乙'] };
 
 describe('attemptTranslation', () => {
   it('行数始终不合时按次数重试并调用降级', async () => {
     const translate = vi.fn(async () => ['只有一行']);
-    const fallback = vi.fn(async ({ lines }: TranslateRequest) =>
+    const fallback = vi.fn(async ({ lines }: SegmentTranslateRequest) =>
       lines.map((line) => `译${line}`),
     );
     await expect(
-      attemptTranslation({ trusted: false, translate, fallback }, request),
+      attemptTranslation({ translate, fallback }, request),
     ).resolves.toEqual(['译甲', '译乙']);
     expect(translate).toHaveBeenCalledTimes(TRANSLATION_RETRIES);
     expect(fallback).toHaveBeenCalledOnce();
@@ -24,9 +24,9 @@ describe('attemptTranslation', () => {
 
   it('无降级策略时抛出失败', async () => {
     const translate = vi.fn(async () => []);
-    await expect(
-      attemptTranslation({ trusted: false, translate }, request),
-    ).rejects.toThrow('重试次数过多');
+    await expect(attemptTranslation({ translate }, request)).rejects.toThrow(
+      '重试次数过多',
+    );
     expect(translate).toHaveBeenCalledTimes(TRANSLATION_RETRIES);
   });
 
@@ -35,9 +35,9 @@ describe('attemptTranslation', () => {
     const translate = vi.fn(async () => {
       throw error;
     });
-    const fallback = vi.fn(async ({ lines }: TranslateRequest) => lines);
+    const fallback = vi.fn(async ({ lines }: SegmentTranslateRequest) => lines);
     await expect(
-      attemptTranslation({ trusted: false, translate, fallback }, request),
+      attemptTranslation({ translate, fallback }, request),
     ).rejects.toMatchObject({
       message: '翻译失败：重试次数过多；最后错误：请求超时',
       cause: error,
@@ -51,7 +51,7 @@ describe('attemptTranslation', () => {
       throw new Error('鉴权失败');
     });
     await expect(
-      attemptTranslation({ trusted: false, translate: fatal }, request),
+      attemptTranslation({ translate: fatal }, request),
     ).rejects.toThrow('鉴权失败');
     expect(fatal).toHaveBeenCalledOnce();
 
@@ -60,7 +60,7 @@ describe('attemptTranslation', () => {
     const cancelled = vi.fn(async () => ['译甲', '译乙']);
     await expect(
       attemptTranslation(
-        { trusted: false, translate: cancelled },
+        { translate: cancelled },
         {
           ...request,
           signal: aborted.signal,
@@ -77,9 +77,10 @@ describe('attemptTranslation', () => {
       if (attempt < 2) throw new TranslationRejected('degraded', '输出退化');
       return ['译甲', '译乙'];
     });
-    await expect(
-      attemptTranslation({ trusted: false, translate }, request),
-    ).resolves.toEqual(['译甲', '译乙']);
+    await expect(attemptTranslation({ translate }, request)).resolves.toEqual([
+      '译甲',
+      '译乙',
+    ]);
     expect(attempts).toEqual([0, 1, 2]);
   });
 });

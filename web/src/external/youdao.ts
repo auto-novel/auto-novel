@@ -20,4 +20,10 @@ const getClient = lazy(async (): Promise<KyInstance> => {
 
 export const createYoudaoTranslator = async (
   log?: (message: string, detail?: readonly string[]) => void,
-) => createTranslator({ kind: 'youdao', client: await getClient(), log });
+) =>
+  createTranslator({
+    kind: 'youdao',
+    client: await getClient(),
+    segmentLength: 3500,
+    log,
+  });

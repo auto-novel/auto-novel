@@ -1,8 +1,8 @@
-import type { PromptBuilder, SegmentContext } from '@/types';
+import type { PromptBuilder, PromptContext } from '@/types';
 import { filterGlossaryForLines } from '@/utils';
 
 export const createOpenAiPromptBuilder = (): PromptBuilder => {
-  const build = (lines: readonly string[], context?: SegmentContext) => {
+  const build = (lines: readonly string[], context?: PromptContext) => {
     const glossary = context?.glossary ?? {};
     const messages: Array<{
       role: 'system' | 'user' | 'assistant';

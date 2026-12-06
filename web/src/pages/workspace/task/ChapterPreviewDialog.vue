@@ -11,14 +11,59 @@ const emit = defineEmits<{
   (e: 'update:show', val: boolean): void;
 }>();
 
-const selectedSegmentIndex = ref(0);
+// 增量更新会在数组前部插入/拆分范围，使用原文位置而不是数组索引保持选择。
+const selectedSourceLine = ref(0);
+const selectedSegmentIndex = computed(() => {
+  const index = props.chapterState?.segments.findIndex(
+    (segment) =>
+      segment.start <= selectedSourceLine.value &&
+      selectedSourceLine.value < segment.end,
+  );
+  return index !== undefined && index >= 0 ? index : 0;
+});
+const previewPage = ref(0);
+const pageSize = 100;
+const resetSelection = () => {
+  selectedSourceLine.value = 0;
+  previewPage.value = 0;
+};
+watch(() => props.chapterState, resetSelection);
+watch(
+  () => props.show,
+  (show) => {
+    if (!show) resetSelection();
+  },
+);
+// 重试或范围拆分后，旧页码不再对应当前范围。
+watch(
+  [
+    () => props.chapterState?.segments[selectedSegmentIndex.value]?.start,
+    () => props.chapterState?.segments[selectedSegmentIndex.value]?.end,
+  ],
+  () => {
+    previewPage.value = 0;
+  },
+);
 const previewState = computed(() => {
   const state = props.chapterState;
   const seg = state?.segments[selectedSegmentIndex.value] ?? null;
   const paragraphs: { jp: string; zh: string }[] = [];
+  const pageCount = Math.max(
+    1,
+    Math.ceil(
+      Math.max(seg?.lines.length ?? 0, seg?.translatedLines.length ?? 0) /
+        pageSize,
+    ),
+  );
+  const page = Math.min(previewPage.value, pageCount - 1);
   if (seg) {
     const maxLen = Math.max(seg.lines.length, seg.translatedLines.length);
-    for (let i = 0; i < maxLen; i++) {
+    // 一个范围可能覆盖整章，限制每次渲染的行数而不是把状态拆成逐行片段。
+    for (
+      let i = page * pageSize;
+      i < Math.min(maxLen, (page + 1) * pageSize);
+      i++
+    ) {
       paragraphs.push({
         jp: seg.lines[i] ?? '',
         zh: seg.translatedLines[i] ?? '',
@@ -32,22 +77,20 @@ const previewState = computed(() => {
       : undefined;
 
   return {
-    translatorId: seg?.translatorId,
+    page,
+    pageCount,
     currentSegment: seg,
     previewParagraphs: paragraphs,
     currentSegmentError: errorMsg,
     segmentStatuses: state
       ? state.segments.map((s) => s?.status ?? 'pending')
       : [],
-    previewProgressStatus:
-      state && state.segments.length > 0
-        ? {
-            total: state.segments.length,
-            success: state.completedCount,
-            processing: state.translatingCount,
-            failed: state.errorCount,
-          }
-        : null,
+    previewProgressStatus: state?.ready
+      ? {
+          success: state.completedCount,
+          failed: state.errorCount,
+        }
+      : null,
     segmentSizes: state?.segments.map((segment) => segment.lines.length) ?? [],
   };
 });
@@ -60,8 +103,6 @@ const segmentBtnType = (
       return 'success';
     case 'error':
       return 'error';
-    case 'translating':
-      return 'info';
     default:
       return 'neutral';
   }
@@ -72,13 +113,12 @@ const getSegmentError = (index: number): string | undefined => {
 };
 
 const selectSegment = (index: number) => {
-  selectedSegmentIndex.value = index;
+  selectedSourceLine.value = props.chapterState?.segments[index]?.start ?? 0;
+  previewPage.value = 0;
 };
 
 const onUpdateShow = (val: boolean) => {
-  if (!val) {
-    selectedSegmentIndex.value = 0;
-  }
+  if (!val) resetSelection();
   emit('update:show', val);
 };
 </script>
@@ -109,16 +149,13 @@ const onUpdateShow = (val: boolean) => {
       <div>
         <div v-if="previewState.previewProgressStatus" class="flex gap-2">
           <UBadge size="md" variant="soft" color="neutral" class="font-normal">
-            共 {{ previewState.previewProgressStatus.total }}
+            翻译进度 {{ Math.round(chapterState?.progress ?? 0) }}%
           </UBadge>
           <UBadge size="md" variant="soft" color="success" class="font-normal">
-            ✓ {{ previewState.previewProgressStatus.success }}
-          </UBadge>
-          <UBadge size="md" variant="soft" color="info" class="font-normal">
-            ● {{ previewState.previewProgressStatus.processing }}
+            已接收 {{ previewState.previewProgressStatus.success }} 片段
           </UBadge>
           <UBadge size="md" variant="soft" color="error" class="font-normal">
-            ✕ {{ previewState.previewProgressStatus.failed }}
+            失败 {{ previewState.previewProgressStatus.failed }} 片段
           </UBadge>
         </div>
         <USeparator class="my-1" />
@@ -145,12 +182,6 @@ const onUpdateShow = (val: boolean) => {
           {{ i + 1 }}
         </UButton>
       </div>
-      <div
-        class="px-0.5 py-1 text-[0.85em] opacity-60"
-        v-if="previewState.translatorId"
-      >
-        翻译器：{{ previewState.translatorId }}
-      </div>
       <UAlert
         v-if="previewState.currentSegmentError"
         color="error"
@@ -166,6 +197,28 @@ const onUpdateShow = (val: boolean) => {
         </template>
       </UAlert>
 
+      <div
+        v-if="previewState.pageCount > 1"
+        class="mt-2 flex items-center gap-2"
+      >
+        <UButton
+          size="sm"
+          variant="soft"
+          :disabled="previewState.page === 0"
+          @click="previewPage = previewState.page - 1"
+          >上一页</UButton
+        >
+        <span class="text-sm"
+          >{{ previewState.page + 1 }} / {{ previewState.pageCount }}</span
+        >
+        <UButton
+          size="sm"
+          variant="soft"
+          :disabled="previewState.page + 1 >= previewState.pageCount"
+          @click="previewPage = previewState.page + 1"
+          >下一页</UButton
+        >
+      </div>
       <table class="content-table mt-2 table-fixed">
         <thead class="[@media(max-width:768px)]:hidden">
           <tr

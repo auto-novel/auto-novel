@@ -16,7 +16,7 @@ import {
   type openAiProfileId,
   type OpenAiProfileSelection,
   type ProfileValues,
-} from '@auto-novel/translator';
+} from '@auto-novel/translator/metadata';
 
 const props = defineProps<{
   show: boolean;

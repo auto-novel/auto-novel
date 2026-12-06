@@ -1,8 +1,8 @@
-import type { Segment, SegmentTracker } from '@auto-novel/translator';
+import type { TranslationUpdate } from '@auto-novel/translator';
 import type { TaskChapter, TaskMetadataUnit } from './tasks/task';
 
 export type UnitStatus = 'pending' | 'translating' | 'done' | 'error';
-export type SegmentStatus = 'pending' | 'translating' | 'done' | 'error';
+export type SegmentStatus = 'pending' | 'done' | 'error';
 
 export interface UnitState {
   readonly kind: 'chapter' | 'metadata';
@@ -11,15 +11,16 @@ export interface UnitState {
   title: string;
   order: number;
   status: UnitStatus;
-  segmentProgress?: { completed: number; total: number };
 }
 
 export interface SegmentState {
+  /** 原文行的半开范围 [start, end)。 */
+  start: number;
+  end: number;
   status: SegmentStatus;
   lines: string[];
   translatedLines: string[];
   error: unknown;
-  translatorId?: string;
 }
 
 /** 翻译器可能抛出任意值，展示时优先取可读消息。 */
@@ -32,19 +33,18 @@ const errorMessage = (error: unknown): string => {
   return String(error);
 };
 
-export class UnitDetailState implements SegmentTracker {
+export class UnitDetailState {
   readonly chapterId: string;
   /** 获取原文、保存译文等单元级错误，与分段翻译错误独立。 */
   errorMessage: string | undefined = undefined;
   segments: SegmentState[] = [];
-  /** 是否完成 Segment 切分 */
+  /** 是否已取得原文，独立于翻译器是否开始执行。 */
   ready = false;
+  phase: 'queued' | 'translating' | 'saving' = 'queued';
+  progress = 0;
 
   get completedCount(): number {
     return this.segments.filter((s) => s.status === 'done').length;
-  }
-  get translatingCount(): number {
-    return this.segments.filter((s) => s.status === 'translating').length;
   }
   get errorCount(): number {
     return this.segments.filter((s) => s.status === 'error').length;
@@ -55,47 +55,108 @@ export class UnitDetailState implements SegmentTracker {
     return reactive(this) as UnitDetailState;
   }
 
-  onSegmentsReady(segments: readonly Segment[]): void {
-    this.segments = segments.map((segment) => ({
-      status: 'pending',
-      lines: [...segment.lines],
-      translatedLines: [],
-      error: null,
-    }));
+  initialize(lines: readonly string[]): void {
+    this.segments = lines.length
+      ? [
+          {
+            start: 0,
+            end: lines.length,
+            status: 'pending',
+            lines: [...lines],
+            translatedLines: [],
+            error: null,
+          },
+        ]
+      : [];
     this.ready = true;
+    this.phase = 'queued';
+    this.progress = 0;
+    this.errorMessage = undefined;
   }
 
-  onSegStart(segmentOrder: number, translatorId: string): void {
-    const seg = this.segments[segmentOrder];
-    if (seg) {
-      seg.status = 'translating';
-      seg.translatorId = translatorId;
+  onProgress(percent: number): void {
+    this.phase = 'translating';
+    if (Number.isFinite(percent)) {
+      this.progress = Math.min(100, Math.max(0, percent));
     }
   }
 
-  onSegComplete(
-    segmentOrder: number,
-    translatedLines: readonly string[],
-  ): void {
-    const seg = this.segments[segmentOrder];
-    if (seg) {
-      seg.status = 'done';
-      seg.translatedLines = [...translatedLines];
+  onUpdate(update: TranslationUpdate): void {
+    const { start, end } = update;
+    const length = this.segments.at(-1)?.end ?? 0;
+    if (
+      !this.ready ||
+      !Number.isInteger(start) ||
+      !Number.isInteger(end) ||
+      start < 0 ||
+      end <= start ||
+      end > length
+    )
+      return;
+
+    const before: SegmentState[] = [];
+    const after: SegmentState[] = [];
+    const sourceParts: string[][] = [];
+    const slice = (
+      segment: SegmentState,
+      from: number,
+      to: number,
+    ): SegmentState => ({
+      ...segment,
+      start: from,
+      end: to,
+      lines: segment.lines.slice(from - segment.start, to - segment.start),
+      translatedLines: segment.translatedLines.slice(
+        from - segment.start,
+        to - segment.start,
+      ),
+    });
+    for (const segment of this.segments) {
+      if (segment.end <= start) before.push(segment);
+      else if (segment.start >= end) after.push(segment);
+      else {
+        if (segment.start < start) {
+          before.push(slice(segment, segment.start, start));
+        }
+        sourceParts.push(
+          segment.lines.slice(
+            Math.max(start, segment.start) - segment.start,
+            Math.min(end, segment.end) - segment.start,
+          ),
+        );
+        if (segment.end > end) after.push(slice(segment, end, segment.end));
+      }
     }
+    this.segments = [
+      ...before,
+      {
+        start,
+        end,
+        lines: sourceParts.flat(),
+        status: update.status === 'completed' ? 'done' : 'error',
+        translatedLines: update.status === 'completed' ? [...update.lines] : [],
+        error: update.status === 'failed' ? update.error : null,
+      },
+      ...after,
+    ];
+    this.phase = 'translating';
   }
 
-  onSegError(segmentOrder: number, error: unknown): void {
-    const seg = this.segments[segmentOrder];
-    if (seg) {
-      seg.status = 'error';
-      seg.error = error;
+  markSaving(lines?: readonly string[]): void {
+    // 自定义翻译器可以不提供增量事件，保存预览仍以最终成功结果为准。
+    if (lines) {
+      for (const segment of this.segments) {
+        segment.translatedLines = lines.slice(segment.start, segment.end);
+        segment.status = 'done';
+        segment.error = null;
+      }
     }
+    this.progress = 100;
+    this.phase = 'saving';
   }
 
   onAbort(): void {
-    for (const seg of this.segments) {
-      if (seg.status === 'translating') seg.status = 'pending';
-    }
+    this.phase = 'queued';
   }
 
   getSegmentError(segmentOrder: number): string | undefined {

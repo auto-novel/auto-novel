@@ -1,4 +1,4 @@
-import type { PromptBuilder, SegmentContext } from '@/types';
+import type { PromptBuilder, PromptContext } from '@/types';
 
 import type { SakuraVersion } from './sakura';
 
@@ -64,7 +64,7 @@ export const cleanSakuraOutput = (text: string): string =>
 export const createSakuraPromptBuilder = (
   version: SakuraVersion,
 ): PromptBuilder => {
-  const build = (lines: readonly string[], context?: SegmentContext) => {
+  const build = (lines: readonly string[], context?: PromptContext) => {
     const glossary = context?.glossary ?? {};
     const messages: Array<{
       role: 'system' | 'user' | 'assistant';

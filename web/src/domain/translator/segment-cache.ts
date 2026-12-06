@@ -1,4 +1,4 @@
-import type { SegmentCache } from '@auto-novel/translator';
+import type { TranslationCache } from '@auto-novel/translator/advanced';
 import { openDB, type DBSchema, type IDBPDatabase } from 'idb';
 
 type StoreName = 'gpt-seg-cache' | 'sakura-seg-cache';
@@ -45,7 +45,7 @@ function getDatabase() {
 }
 
 /** 新版专用库；GPT、Sakura 分表，LRU 和清空互不影响，不读取旧缓存。 */
-export class IndexedDbSegmentCache implements SegmentCache {
+export class IndexedDbSegmentCache implements TranslationCache {
   constructor(
     private storeName: StoreName,
     private maxEntries = DEFAULT_MAX_ENTRIES,

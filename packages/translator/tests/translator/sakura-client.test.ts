@@ -1,8 +1,8 @@
 import { afterEach, describe, expect, it, vi } from 'vite-plus/test';
 
-import { createOpenAiApi } from '../src/translator/sakura-client';
-import { SakuraTranslator } from '../src/translator/sakura';
-import { attemptTranslation } from '../src/pipeline/attempt';
+import { TRANSLATION_RETRIES } from '../../src/segment/attempt';
+import { createOpenAiApi } from '../../src/translator/sakura-client';
+import { SakuraTranslator } from '../../src/translator/sakura';
 
 describe('Sakura API 错误详情', () => {
   afterEach(() => vi.unstubAllGlobals());
@@ -69,11 +69,18 @@ describe('Sakura API 错误详情', () => {
       expect.stringContaining('服务端错误：CUDA out of memory'),
     );
     await expect(
-      attemptTranslation(translator, { lines: ['原文'] }),
+      translator.translate(
+        { lines: ['原文'] },
+        {
+          signal: new AbortController().signal,
+          onProgress: () => {},
+        },
+      ),
     ).rejects.toMatchObject({
       message: expect.stringMatching(/重试次数过多.*500.*CUDA out of memory/),
       cause: expect.objectContaining({ kind: 'request' }),
     });
-    expect(fetch).toHaveBeenCalledTimes(4);
+    // 一次模型探测，加上翻译请求的重试预算。
+    expect(fetch).toHaveBeenCalledTimes(1 + TRANSLATION_RETRIES);
   });
 });

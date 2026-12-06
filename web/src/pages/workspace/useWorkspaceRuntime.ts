@@ -7,8 +7,7 @@ import {
   watch,
 } from 'vue';
 import { Toast } from '@novelia/web-kit';
-import { createTranslator, TranslationPipeline } from '@auto-novel/translator';
-import type { TranslationWork } from '@auto-novel/translator';
+import { createTranslator, TranslationScheduler } from '@auto-novel/translator';
 
 import { useWorkspaceStore } from '@/stores';
 import {
@@ -32,6 +31,8 @@ import { useWorkspaceLog } from './useWorkspaceLog';
 
 /** 初始化超时；大于接口客户端的 60s 超时，让普通请求先报出自己的原因。 */
 const INITIALIZATION_TIMEOUT_MS = 120_000;
+// 调度器结算翻译后不再计入保存；web 单独限制慢保存占用的原文/译文快照。
+const MAX_UNSETTLED_UNITS = 128;
 
 const describeError = (error: unknown) =>
   (error instanceof Error ? error.message : String(error)).trim() || '未知错误';
@@ -58,10 +59,8 @@ export function useWorkspaceRuntime(translatorId: WorkspaceTranslatorId) {
   const clearTranslationCache = (): Promise<void> => segmentCache.clear();
 
   /** 调度变化后重新检查上游输入需求。 */
-  const pipeline = new TranslationPipeline({
-    segmentLength: isSakura ? 500 : undefined,
-    cache: segmentCache,
-    onSchedulingChange: () => runProcessLoop(),
+  const scheduler = new TranslationScheduler({
+    onDemandChange: () => runProcessLoop(),
   });
 
   // ========== 任务状态管理 ==========
@@ -94,31 +93,18 @@ export function useWorkspaceRuntime(translatorId: WorkspaceTranslatorId) {
 
   interface WorkerState {
     running: boolean;
-    currentConcurrency: number;
     trusted?: boolean;
   }
   const workerStates = ref(new Map<string, WorkerState>());
-  const workerErrors = computed(() => {
-    const errors = new Map<string, number>();
-    for (const [, state] of taskStates.value) {
-      for (const [, chapterState] of state.unitDetails) {
-        for (const seg of chapterState.segments) {
-          if (seg.status === 'error' && seg.translatorId) {
-            errors.set(
-              seg.translatorId,
-              (errors.get(seg.translatorId) ?? 0) + 1,
-            );
-          }
-        }
-      }
-    }
-    return errors;
-  });
+  const unregisterWorkers = new Map<
+    string,
+    (options?: { abort?: boolean }) => void
+  >();
   let trustedInputsController = new AbortController();
 
   // 当前原文需求之外，只提前准备一个任务目录；同时最多获取一份原文。
   const taskPrefetchWindow = 2;
-  let refillPrefetch: (() => void) | undefined;
+  let wakeProcessLoop: (() => void) | undefined;
   let processLoopAbortController: AbortController | null = null;
   let disposed = false;
 
@@ -126,7 +112,8 @@ export function useWorkspaceRuntime(translatorId: WorkspaceTranslatorId) {
     disposed = true;
     for (const key of taskRuntimes.keys()) clearTaskRuntimeState(key);
     processLoopAbortController?.abort();
-    pipeline.dispose();
+    scheduler.dispose();
+    unregisterWorkers.clear();
     workerStates.value.clear();
   });
 
@@ -263,256 +250,144 @@ export function useWorkspaceRuntime(translatorId: WorkspaceTranslatorId) {
 
   function runProcessLoop(): void {
     if (disposed || !hasRunningWorker()) return;
-
     initializeNextTask();
-
-    // 停止后也必须等旧 run 退出，防止重新启动时重复拉取或覆盖章节状态。
     if (processLoopAbortController) {
-      refillPrefetch?.();
+      wakeProcessLoop?.();
       return;
     }
     if (schedulableUnits().next().done) return;
     const controller = new AbortController();
     processLoopAbortController = controller;
     const signal = controller.signal;
-    // 每轮只转发一次取消；可信翻译器恢复时可在本轮内创建新的可信任务组。
-    signal.addEventListener('abort', () => trustedInputsController.abort(), {
-      once: true,
-    });
-
-    /** 取下一个翻译单元；没有可交给当前翻译器的单元时返回 undefined。 */
-    const nextWork = async (): Promise<
-      | {
-          work: TranslationWork;
-          signal: AbortSignal;
-        }
-      | undefined
-    > => {
-      // 跳过缺少可信翻译器的远程任务，仍可继续处理本地任务。
-      while (!signal.aborted && hasRunningWorker()) {
-        const item = schedulableUnits().next().value;
-        if (!item) return undefined;
-
-        const { job, unit, state, task, runtime } = item;
-        const { chapterId } = unit;
-        state.updateStatus(chapterId, 'translating');
-        const isCurrentTask = () =>
-          !disposed &&
-          taskRuntimes.get(job.task) === runtime &&
-          !!findCurrentJob(job);
-        if (!isCurrentTask()) continue;
-        if (signal.aborted || !canRunTask(task)) {
-          state.updateStatus(chapterId, 'pending');
-          if (signal.aborted) return undefined;
-          continue;
-        }
-
-        if (task.type !== 'local' && trustedInputsController.signal.aborted) {
-          trustedInputsController = new AbortController();
-        }
-        const inputSignal = runtime.lifecycle.signalFor(
-          task.type === 'local' ? signal : trustedInputsController.signal,
-        );
-        const preparer = new WorkPreparer(task);
-        const segmentTracker = state.getUnitDetails(chapterId);
-        if (!segmentTracker) continue;
-        const work = await preparer.prepareUnit(
-          unit,
-          {
-            onUnitStatus: (cid: string, st: UnitStatus) => {
-              if (!isCurrentTask()) return;
-              state.updateStatus(cid, st);
-              findCurrentJob(job)!.progress = state.progress;
-            },
-            onLog: (msg: string) => {
-              if (isCurrentTask()) logTask(job.task, msg);
-            },
-            segmentTracker,
-          },
-          inputSignal,
-        );
-        if (!work) {
-          if (isCurrentTask()) updateJobCompletion(job, runtime, state);
-          continue;
-        }
-        return {
-          signal: inputSignal,
-          work: {
-            ...work,
-            getPriority: () => {
-              const index = jobs.value.findIndex((it) => it.task === job.task);
-              return index < 0 ? Infinity : index;
-            },
-            onComplete: async (result) => {
-              await work.onComplete(result);
-              if (isCurrentTask()) updateJobCompletion(job, runtime, state);
-            },
-            onError: async (error) => {
-              await work.onError(error);
-              if (isCurrentTask()) updateJobCompletion(job, runtime, state);
-            },
-            onAbort: async () => {
-              await work.onAbort();
-              if (isCurrentTask()) updateJobCompletion(job, runtime, state);
-            },
-          },
-        };
-      }
-      return undefined;
-    };
-
-    type PrefetchedInput = Awaited<ReturnType<typeof nextWork>>;
-    type Preparation = Promise<
-      | { input: PrefetchedInput; error?: never }
-      | { input?: never; error: unknown }
-    >;
-    const prefetched = new Set<Preparation>();
-    const ready: { preparation: Preparation; result: Awaited<Preparation> }[] =
-      [];
-    let wakePrefetch: (() => void) | undefined;
-    const priorityOf = (result: Awaited<Preparation>) =>
-      result.input?.work.getPriority?.() ?? -Infinity;
-    const fillPrefetch = () => {
-      if (
-        signal.aborted ||
-        !hasRunningWorker() ||
-        prefetched.size > ready.length
-      )
-        return;
-      const next = schedulableUnits().next().value;
-      if (!next) return;
-      const priority = jobs.value.indexOf(next.job);
-      // 常态只保留一份额外原文。重排后已有低优先级原文留作缓存，
-      // 允许新队首准备，不丢弃旧原文，也不等待整个流水线清空。
-      if (ready.some(({ result }) => priorityOf(result) <= priority)) return;
-      const preparation: Preparation = nextWork().then(
-        (input) => ({ input }),
-        (error: unknown) => ({ error }),
-      );
-      prefetched.add(preparation);
-      void preparation.then((result) => {
-        ready.push({ preparation, result });
-        wakePrefetch?.();
-      });
-    };
-    const waitForPrefetch = () =>
-      new Promise<undefined>((resolve) => {
-        wakePrefetch = () => resolve(undefined);
-      });
-    refillPrefetch = () => {
-      fillPrefetch();
-      wakePrefetch?.();
-    };
-    type Settlement = {
-      version: number;
-      result?: { error?: never } | { error: unknown };
-    };
-    let submissionVersion = 0;
-    let draining: Settlement | undefined;
+    const abortTrusted = () => trustedInputsController.abort();
+    signal.addEventListener('abort', abortTrusted, { once: true });
+    const settlements = new Set<Promise<void>>();
+    let wake: (() => void) | undefined;
+    wakeProcessLoop = () => wake?.();
 
     void (async () => {
       try {
-        for (;;) {
-          fillPrefetch();
-          if (signal.aborted) break;
-          if (draining?.result && 'error' in draining.result)
-            throw draining.result.error;
-          if (prefetched.size === 0) {
-            // 旧等待可能已检查空队列，但完成通知晚于新投递；此时必须重新结算。
-            if (draining?.result && draining.version !== submissionVersion)
-              draining = undefined;
-            // 同时只保留一个结算等待，避免慢保存积累重复 drain 监听。
-            if (!draining) {
-              const settlement: Settlement = {
-                version: submissionVersion,
-              };
-              draining = settlement;
-              void pipeline.drain().then(
-                () => {
-                  settlement.result = {};
-                  wakePrefetch?.();
-                },
-                (error: unknown) => {
-                  settlement.result = { error };
-                  wakePrefetch?.();
-                },
-              );
+        while (!signal.aborted && hasRunningWorker()) {
+          initializeNextTask();
+          // 原文准备也消耗预算；先预留再下载，不再额外预取未知数量的章节。
+          let selected;
+          for (const item of schedulableUnits()) {
+            if (settlements.size >= MAX_UNSETTLED_UNITS) break;
+            if (
+              item.task.type !== 'local' &&
+              trustedInputsController.signal.aborted
+            )
+              trustedInputsController = new AbortController();
+            const inputSignal = item.runtime.lifecycle.signalFor(
+              item.task.type === 'local'
+                ? signal
+                : trustedInputsController.signal,
+            );
+            const reservation = scheduler.reserveInput({
+              trustedOnly: item.task.type !== 'local',
+              signal: inputSignal,
+            });
+            if (reservation) {
+              selected = { ...item, reservation, inputSignal };
+              break;
             }
-            if (draining.result) break;
-            // 旧输入还在翻译/保存时，新加载的任务仍可唤醒消费者。
-            await waitForPrefetch();
-            wakePrefetch = undefined;
-            continue;
           }
-          ready.sort((a, b) => priorityOf(a.result) - priorityOf(b.result));
-          const index = ready.findIndex(
-            ({ result }) =>
-              !result.input ||
-              result.input.signal.aborted ||
-              pipeline.needsInput(
-                priorityOf(result),
-                result.input.work.trustedOnly,
-              ),
-          );
-          const selected = index < 0 ? undefined : ready.splice(index, 1)[0];
           if (!selected) {
-            await waitForPrefetch();
-            wakePrefetch = undefined;
+            if (settlements.size === 0 && schedulableUnits().next().done) break;
+            await new Promise<void>((resolve) => {
+              const resume = () => {
+                signal.removeEventListener('abort', resume);
+                resolve();
+              };
+              wake = resume;
+              signal.addEventListener('abort', resume, { once: true });
+              if (signal.aborted) resume();
+            });
+            wake = undefined;
             continue;
           }
-          const { preparation, result } = selected;
+          const { job, unit, state, task, runtime, reservation, inputSignal } =
+            selected;
+          const isCurrentTask = () =>
+            !disposed &&
+            taskRuntimes.get(job.task) === runtime &&
+            !!findCurrentJob(job);
+          state.updateStatus(unit.chapterId, 'translating');
           try {
-            if ('error' in result) throw result.error;
-            const input = result.input;
-            if (!input) continue;
-            if (input.signal.aborted) {
-              await input.work.onAbort();
+            const work = await new WorkPreparer(task).prepareUnit(
+              unit,
+              {
+                onUnitStatus: (chapterId: string, status: UnitStatus) => {
+                  if (!isCurrentTask()) return;
+                  state.updateStatus(chapterId, status);
+                  findCurrentJob(job)!.progress = state.progress;
+                },
+                onLog: (message: string) => {
+                  if (isCurrentTask()) logTask(job.task, message);
+                },
+                segmentTracker: state.getUnitDetails(unit.chapterId),
+              },
+              // reservation 的取消转发在翻译结算后结束；保存必须继续跟随任务/轮次。
+              inputSignal,
+              reservation.signal,
+            );
+            if (!work) {
+              if (isCurrentTask()) updateJobCompletion(job, runtime, state);
               continue;
             }
-            // 不等待整章准入；submit 仅因取消拒绝，结算与回调错误统一交给 drain。
-            submissionVersion++;
-            void pipeline.submit(input.work, input.signal).catch(() => {});
+            // submit 的 Promise 是整篇翻译结果；保存也纳入 web 自己的结算集合。
+            const settlement = (async () => {
+              try {
+                const lines = await reservation.submit({
+                  ...work.input,
+                  getPriority: () => {
+                    const index = jobs.value.findIndex(
+                      (it) => it.task === job.task,
+                    );
+                    return index < 0 ? Infinity : index;
+                  },
+                });
+                await work.complete(lines);
+              } catch (error) {
+                work.fail(error);
+              } finally {
+                if (isCurrentTask()) updateJobCompletion(job, runtime, state);
+              }
+            })();
+            settlements.add(settlement);
+            const settled = () => {
+              settlements.delete(settlement);
+              wake?.();
+            };
+            void settlement.then(settled, (error: unknown) => {
+              appendLog(
+                '工作区',
+                `章节结算失败：${describeError(error)}`,
+                'warn',
+              );
+              settled();
+            });
           } finally {
-            prefetched.delete(preparation);
+            // 已提交时无副作用；准备失败/空单元/无原文时释放名额。
+            reservation.release();
           }
         }
       } catch (error) {
-        // 此刻 finally 尚未 abort：signal 只反映外部停止，主动停止不记错误。
         if (!signal.aborted) {
-          appendLog(
-            '工作区',
-            `翻译流水线失败：${describeError(error)}`,
-            'warn',
-          );
-          console.warn('翻译流水线失败', error);
+          appendLog('工作区', `翻译调度失败：${describeError(error)}`, 'warn');
+          console.warn('翻译调度失败', error);
         }
       } finally {
-        // 未投递的原文也必须结算取消，不能遗留 translating 状态。
         controller.abort();
-        await Promise.all(
-          [...prefetched].map(async (preparation) => {
-            const result = await preparation;
-            await result.input?.work.onAbort();
-          }),
-        );
-        await pipeline.drain();
+        signal.removeEventListener('abort', abortTrusted);
+        await Promise.allSettled(settlements);
       }
-    })()
-      .catch((error: unknown) => {
-        appendLog(
-          '工作区',
-          `翻译流水线收尾失败：${describeError(error)}`,
-          'warn',
-        );
-        console.warn('翻译流水线收尾失败', error);
-      })
-      .finally(() => {
-        if (processLoopAbortController !== controller) return;
-        processLoopAbortController = null;
-        refillPrefetch = undefined;
-        // 本轮没有更多可做的章节，但任务可能新增或重试章节。
-        runProcessLoop();
-      });
+    })().finally(() => {
+      if (processLoopAbortController !== controller) return;
+      processLoopAbortController = null;
+      wakeProcessLoop = undefined;
+      runProcessLoop();
+    });
   }
 
   // ========== Worker 生命周期管理 ==========
@@ -528,7 +403,6 @@ export function useWorkspaceRuntime(translatorId: WorkspaceTranslatorId) {
 
     const state = reactive<WorkerState>({
       running: true,
-      currentConcurrency: 0,
     });
     workerStates.value.set(workerId, state);
     for (const runtime of taskRuntimes.values()) {
@@ -541,6 +415,7 @@ export function useWorkspaceRuntime(translatorId: WorkspaceTranslatorId) {
       log('正在启动翻译器');
       const t = await createTranslator({
         ...toTranslatorConfig(translatorId, w),
+        cache: segmentCache,
         log,
       });
 
@@ -550,13 +425,7 @@ export function useWorkspaceRuntime(translatorId: WorkspaceTranslatorId) {
       if (!t.trusted)
         log(`翻译器仅可用于本地翻译：${t.untrustedReason ?? '未通过可信检查'}`);
 
-      pipeline.registerTranslator(t, {
-        concurrency: w.concurrency,
-        onActiveCountChange: (activeCount) => {
-          state.currentConcurrency = activeCount;
-        },
-        id: w.id,
-      });
+      unregisterWorkers.set(workerId, scheduler.register(t));
       log('翻译器已启动');
 
       runProcessLoop();
@@ -577,7 +446,8 @@ export function useWorkspaceRuntime(translatorId: WorkspaceTranslatorId) {
     const state = workerStates.value.get(workerId);
     if (!state?.running) return;
 
-    pipeline.unregisterTranslator(workerId);
+    unregisterWorkers.get(workerId)?.({ abort: true });
+    unregisterWorkers.delete(workerId);
     appendLog(workerId, `翻译器已停止（${reason}）`);
 
     workerStates.value.set(workerId, { ...state, running: false });
@@ -594,7 +464,7 @@ export function useWorkspaceRuntime(translatorId: WorkspaceTranslatorId) {
     if ([...workerStates.value.values()].every((s) => !s.running)) {
       abortInitializations();
       processLoopAbortController?.abort();
-      pipeline.dispose();
+      scheduler.dispose();
     }
     runProcessLoop();
   };
@@ -610,13 +480,13 @@ export function useWorkspaceRuntime(translatorId: WorkspaceTranslatorId) {
   const deleteJob = (task: string) => {
     const state = taskStates.value.get(task);
 
-    // 原文获取阶段可删除；分段准备好后直到保存结束，仍视为执行中。
-    const inPipeline = state?.units.some(
+    // 原文获取阶段可删除；原文就绪后直到保存结束，仍视为执行中。
+    const inExecution = state?.units.some(
       (chapter) =>
         chapter.status === 'translating' &&
         state.unitDetails.get(chapter.chapterId)?.ready,
     );
-    if (inPipeline) {
+    if (inExecution) {
       Toast.error('任务正在翻译或保存中，请先停止翻译器');
       return;
     }
@@ -733,7 +603,7 @@ export function useWorkspaceRuntime(translatorId: WorkspaceTranslatorId) {
           );
         }
       }
-      pipeline.refreshScheduling();
+      scheduler.refreshScheduling();
       runProcessLoop();
     },
     // 删除／替换同步终止旧版本，不能等下一次渲染才阻止保存。
@@ -758,7 +628,6 @@ export function useWorkspaceRuntime(translatorId: WorkspaceTranslatorId) {
     taskStates,
     taskErrors,
     workerStates,
-    workerErrors,
     startWorker,
     stopWorker,
     startAllWorkers,

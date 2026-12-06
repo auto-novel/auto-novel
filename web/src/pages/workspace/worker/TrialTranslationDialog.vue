@@ -1,7 +1,7 @@
 <script lang="ts" setup>
 import { Toast, copyToClipboard, useWebKitViewport } from '@novelia/web-kit';
-import { createTranslator, TranslationPipeline } from '@auto-novel/translator';
-import type { Translator, SegmentTracker } from '@auto-novel/translator';
+import { createTranslator } from '@auto-novel/translator';
+import type { Translator } from '@auto-novel/translator';
 
 import TrialGlossaryPanel from './TrialGlossaryPanel.vue';
 
@@ -47,7 +47,7 @@ const error = ref<string>();
 const warning = ref<string>();
 // 上次翻译对应的原文，用于判断译文是否已过期
 const translatedSource = ref('');
-const progress = ref({ done: 0, total: 0 });
+const progress = ref(0);
 const copied = ref(false);
 const resultPaneRef = ref<HTMLElement | null>(null);
 
@@ -62,20 +62,16 @@ const isStale = computed(
 );
 
 const progressPercentage = computed(() => {
-  if (progress.value.total <= 0) return 0;
-  return Math.min(
-    100,
-    Math.round((progress.value.done / progress.value.total) * 100),
-  );
+  return Math.min(100, Math.max(0, Math.round(progress.value)));
 });
 
 const statusText = computed(() => {
   if (phase.value === 'connecting') return '正在连接翻译器…';
   if (phase.value === 'translating') return '翻译中';
   if (error.value) return '翻译失败';
-  if (warning.value) return '部分失败';
+  if (warning.value) return '结果不完整';
   if (textZh.value) return isStale.value ? '译文已过期' : '完成';
-  if (props.running) return '就绪 · 本次会额外占用 1 并发';
+  if (props.running) return '就绪 · 本次会独立占用翻译请求';
   return '就绪';
 });
 
@@ -214,7 +210,10 @@ const cancel = (notify = false) => {
   controller?.abort();
   controller = undefined;
   phase.value = 'idle';
-  progress.value = { done: 0, total: 0 };
+  progress.value = 0;
+  if (busy && textZh.value) {
+    warning.value = '翻译已取消，结果不完整，未完成部分保留原文。';
+  }
   if (notify && busy) {
     Toast.info(
       connecting && isSakura.value
@@ -251,35 +250,36 @@ const translate = async () => {
   translatedSource.value = '';
   error.value = undefined;
   warning.value = undefined;
-  progress.value = { done: 0, total: 0 };
+  progress.value = 0;
   resetCopied();
 
-  let pipeline: TranslationPipeline | undefined;
-  const tracker: SegmentTracker = {
-    onSegmentsReady: (segments) => {
-      progress.value = { done: 0, total: segments.length };
-    },
-    onSegComplete: () => {
-      progress.value.done += 1;
-    },
-    onSegError: () => {
-      progress.value.done += 1;
-    },
-  };
+  const preview = source.split('\n');
 
   try {
     const t = await getTranslator();
     if (current !== generation) return;
 
     phase.value = 'translating';
-    pipeline = new TranslationPipeline({
-      segmentLength: isSakura.value ? 500 : undefined,
-    });
-    pipeline.registerTranslator(t, { concurrency: 1 });
-
-    const { lines, failed } = await pipeline.translate(
-      { lines: source.split('\n'), glossary: glossary.value, tracker },
-      abortController.signal,
+    const lines = await t.translate(
+      { lines: source.split('\n'), glossary: glossary.value },
+      {
+        signal: abortController.signal,
+        onProgress: (percent) => {
+          if (current !== generation || abortController.signal.aborted) return;
+          progress.value = percent;
+        },
+        onUpdate: (update) => {
+          if (current !== generation || abortController.signal.aborted) return;
+          if (update.status !== 'completed') return;
+          preview.splice(
+            update.start,
+            update.end - update.start,
+            ...update.lines,
+          );
+          textZh.value = preview.join('\n');
+          translatedSource.value = sourceSnapshot;
+        },
+      },
     );
     if (current !== generation) return;
 
@@ -287,19 +287,6 @@ const translate = async () => {
     translatedSource.value = sourceSnapshot;
 
     const issues: string[] = [];
-    if (failed.length > 0) {
-      const [first] = failed;
-      const reason =
-        first.error instanceof Error
-          ? first.error.message
-          : String(first.error);
-      const detail = `${failed.length} 个分段未成功，失败部分已保留原文。原因：${reason}`;
-      if (failed.length === progress.value.total) {
-        error.value = detail;
-      } else {
-        issues.push(detail);
-      }
-    }
     if (source.split('\n').length !== lines.length) {
       issues.push('译文行数与原文不一致，请检查结果');
     }
@@ -311,7 +298,6 @@ const translate = async () => {
     error.value = e instanceof Error ? e.message : String(e);
     revealResult();
   } finally {
-    pipeline?.dispose();
     if (current === generation) {
       phase.value = 'idle';
       if (controller === abortController) controller = undefined;
@@ -346,7 +332,7 @@ const clear = () => {
   translatedSource.value = '';
   error.value = undefined;
   warning.value = undefined;
-  progress.value = { done: 0, total: 0 };
+  progress.value = 0;
   resetCopied();
   // 术语表属于本次翻译工作区，清空文本时不一起丢弃
   persistDraft();
@@ -545,7 +531,7 @@ const handleOpenChange = (open: boolean) => {
               color="warning"
               variant="soft"
               icon="i-lucide-triangle-alert"
-              title="部分失败"
+              title="结果不完整"
               role="alert"
             >
               <template #description>
@@ -610,10 +596,8 @@ const handleOpenChange = (open: boolean) => {
           <span class="whitespace-nowrap" role="status" aria-live="polite">
             {{ statusText }}
           </span>
-          <template v-if="phase === 'translating' && progress.total > 0">
-            <span class="tabular-nums">
-              {{ progress.done }} / {{ progress.total }} 段
-            </span>
+          <template v-if="phase === 'translating'">
+            <span class="tabular-nums"> {{ progressPercentage }}% </span>
             <UProgress
               class="w-18 flex-none"
               :model-value="progressPercentage"

@@ -1,23 +1,31 @@
 import type {
   Logger,
   PromptBuilder,
-  SegmentContext,
-  TranslateRequest,
+  PromptContext,
+  TranslationText,
+  TranslationExecution,
   Translator,
 } from '@/types';
+import { translatorLoads } from '@/scheduling';
+import type {
+  SegmentTranslateRequest,
+  SegmentBackend,
+  SegmentExecutorOptions,
+} from '@/segment/types';
 import { getPreviousSource, isAbortError, randomUUID } from '@/utils';
 
 import { createPiAiCompletion, type PiAiProtocol } from './llm-client';
 import { TranslationRejected } from '@/errors';
 import { createOpenAiPromptBuilder } from './llm-prompt';
-import { createTranslationCacheKey } from '@/cache';
+import { createTranslationCacheKey } from '@/segment/cache';
+import { SegmentExecutor } from '@/segment/executor';
 
 import {
   resolveOpenAiProfile,
   type OpenAiProfileSelection,
 } from './llm-profiles';
 
-export type OpenAiTranslatorConfig = {
+export type OpenAiTranslatorConfig = SegmentExecutorOptions & {
   endpoint: string;
   key: string;
   model: string;
@@ -38,8 +46,12 @@ export class OpenAiTranslator implements Translator {
   private readonly sessionId = randomUUID();
   private promptBuilder: PromptBuilder;
   readonly log: Logger;
+  private readonly executor: SegmentExecutor;
+  private readonly backend: SegmentBackend;
 
   constructor(config: OpenAiTranslatorConfig) {
+    this.executor = new SegmentExecutor(config);
+    translatorLoads.set(this, this.executor);
     this.endpoint = config.endpoint;
     this.key = config.key;
     const profile = resolveOpenAiProfile(config.profile);
@@ -49,10 +61,19 @@ export class OpenAiTranslator implements Translator {
     this.reasoningEffort = profile.reasoningEffort;
     this.promptBuilder = config.promptBuilder ?? createOpenAiPromptBuilder();
     this.log = config.log ?? (() => {});
+    this.backend = {
+      log: this.log,
+      translate: (request) => this.translateSegment(request),
+      fallback: (request) => this.fallback(request),
+      getCacheKey: (input) => this.getCacheKey(input),
+    };
     this.log(`请求思考强度：${this.reasoningEffort}`);
   }
 
-  getCacheKey({ lines, context }: Pick<TranslateRequest, 'lines' | 'context'>) {
+  getCacheKey({
+    lines,
+    context,
+  }: Pick<SegmentTranslateRequest, 'lines' | 'context'>) {
     return createTranslationCacheKey(
       this.model,
       lines,
@@ -62,11 +83,15 @@ export class OpenAiTranslator implements Translator {
     );
   }
 
-  async translate({
+  translate(text: TranslationText, execution: TranslationExecution) {
+    return this.executor.translate(this.backend, text, execution);
+  }
+
+  async translateSegment({
     lines,
     context,
     signal,
-  }: TranslateRequest): Promise<string[]> {
+  }: SegmentTranslateRequest): Promise<string[]> {
     if (lines.length === 0) return [];
 
     const result = await this.translateLines(lines, context, signal);
@@ -81,7 +106,7 @@ export class OpenAiTranslator implements Translator {
     lines,
     context,
     signal,
-  }: TranslateRequest): Promise<string[]> {
+  }: SegmentTranslateRequest): Promise<string[]> {
     const sourceLines = context?.previousSource
       ? [context.previousSource, ...lines]
       : lines;
@@ -110,7 +135,7 @@ export class OpenAiTranslator implements Translator {
 
   private async translateLines(
     lines: readonly string[],
-    context?: SegmentContext,
+    context?: PromptContext,
     signal?: AbortSignal,
   ): Promise<string[]> {
     const messages = this.promptBuilder.build(lines, context);

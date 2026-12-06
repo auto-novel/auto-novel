@@ -1,5 +1,5 @@
 <script lang="ts" setup>
-import { allowModels } from '@auto-novel/translator';
+import { allowModels } from '@auto-novel/translator/metadata';
 import { forumPostUrls, siteUrls } from '@/config';
 import type { WorkspaceTranslatorId } from '@/model/Translator';
 

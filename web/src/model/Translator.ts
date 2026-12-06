@@ -1,8 +1,6 @@
 import type { Glossary } from './Glossary';
-import type {
-  OpenAiProfileSelection,
-  TranslatorConfig,
-} from '@auto-novel/translator';
+import type { TranslatorConfig } from '@auto-novel/translator';
+import type { OpenAiProfileSelection } from '@auto-novel/translator/metadata';
 
 export type TranslatorId = 'sakura' | 'youdao' | 'gpt';
 
@@ -36,7 +34,13 @@ export function toTranslatorConfig(
   worker: GptPipelineWorker | SakuraWorker,
 ): TranslatorConfig {
   if (translatorId === 'sakura') {
-    return { kind: 'sakura', endpoint: worker.endpoint, prevSegLength: 500 };
+    return {
+      kind: 'sakura',
+      endpoint: worker.endpoint,
+      requestConcurrency: worker.concurrency ?? 1,
+      segmentLength: 500,
+      prevSegLength: 500,
+    };
   }
   const gpt = worker as GptPipelineWorker;
   return {
@@ -45,6 +49,8 @@ export function toTranslatorConfig(
     key: gpt.key,
     model: gpt.model,
     profile: gpt.profile,
+    requestConcurrency: worker.concurrency ?? 1,
+    segmentLength: undefined,
   };
 }
 

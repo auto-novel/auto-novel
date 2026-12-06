@@ -1,4 +1,4 @@
-import type { Glossary, TranslationInput } from '@auto-novel/translator';
+import type { Glossary, TranslationText } from '@auto-novel/translator';
 
 /** 领域身份：元数据不是章节，不需要伪造章节 ID。 */
 export type TranslationUnitRef =
@@ -35,7 +35,7 @@ export interface ChapterSaveResult {
 export interface PreparedUnit {
   readonly lines: readonly string[];
   readonly glossary: Glossary;
-  readonly history?: TranslationInput['history'];
+  readonly history?: TranslationText['history'];
   save(translated: readonly string[]): Promise<void | ChapterSaveResult>;
 }
 

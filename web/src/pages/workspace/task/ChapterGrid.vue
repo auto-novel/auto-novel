@@ -1,10 +1,6 @@
 <script lang="ts" setup>
-import { computed, nextTick, reactive, ref, shallowRef, watch } from 'vue';
-import type {
-  UnitDetailState,
-  UnitStatus,
-  TaskState,
-} from '@/domain/translator';
+import { computed, nextTick, reactive, ref, watch } from 'vue';
+import type { UnitStatus, TaskState } from '@/domain/translator';
 
 const props = defineProps<{
   taskState?: TaskState;
@@ -38,50 +34,10 @@ const phaseLabels = {
   saving: '保存中',
 };
 
-const startedChapters = shallowRef(new Set<UnitDetailState>());
-
-// 记录本次执行已开始的章节，分段间隙不缩回小号；按状态实例区分重试。
-watch(
-  () =>
-    (props.taskState?.units ?? []).flatMap((ch) => {
-      if (ch.status !== 'translating') return [];
-      const state = props.taskState?.unitDetails.get(ch.chapterId);
-      if (!state?.ready) return [];
-      return [
-        {
-          state,
-          started:
-            state.translatingCount > 0 ||
-            state.completedCount > 0 ||
-            state.errorCount > 0 ||
-            state.segments.length === 0,
-        },
-      ];
-    }),
-  (states) => {
-    const next = new Set<UnitDetailState>();
-    for (const { state, started } of states) {
-      if (started || startedChapters.value.has(state)) next.add(state);
-    }
-    if (
-      next.size !== startedChapters.value.size ||
-      [...next].some((state) => !startedChapters.value.has(state))
-    ) {
-      startedChapters.value = next;
-    }
-  },
-  { immediate: true },
-);
-
 const chapters = computed(() =>
   (props.taskState?.units ?? []).map((ch) => {
     const state = props.taskState?.unitDetails.get(ch.chapterId);
-    let phase: keyof typeof phaseLabels = 'queued';
-    if (ch.status === 'translating') {
-      if ((state?.translatingCount ?? 0) > 0) phase = 'translating';
-      else if (state?.ready && state.completedCount === state.segments.length)
-        phase = 'saving';
-    }
+    const phase = state?.phase ?? 'queued';
     // 展示分区独立于原始任务状态；翻译单元需在分段准备好后显示。
     let region: GroupStatus | undefined;
     if (props.taskState?.isPausedUnit(ch)) region = 'paused';
@@ -92,13 +48,8 @@ const chapters = computed(() =>
       ...ch,
       region,
       phase,
-      compact:
-        region === 'translating' &&
-        phase === 'queued' &&
-        (!state || !startedChapters.value.has(state)),
-      segmentProgress: state?.ready
-        ? { completed: state.completedCount, total: state.segments.length }
-        : ch.segmentProgress,
+      compact: region === 'translating' && phase === 'queued',
+      progress: state?.ready ? state.progress : undefined,
     };
   }),
 );
@@ -128,22 +79,13 @@ const groups = computed(() => {
   });
 });
 
-function pct(sp: Chapter['segmentProgress']): number {
-  if (!sp || sp.total <= 0) return 0;
-  return Math.min(
-    100,
-    Math.max(0, Math.round((sp.completed / sp.total) * 100)),
-  );
-}
-
 function description(ch: Chapter): string {
-  const progress = ch.segmentProgress;
   const statusLabel =
     ch.region === 'translating'
       ? phaseLabels[ch.phase]
       : statusLabels[ch.region ?? ch.status];
   return `${ch.kind === 'metadata' ? '小说信息' : `任务内编号 #${ch.order}`} · ${ch.title} · ${statusLabel}${
-    progress ? ` · 已完成 ${progress.completed}/${progress.total} 段` : ''
+    ch.progress !== undefined ? ` · 翻译进度 ${Math.round(ch.progress)}%` : ''
   } · 点击查看预览`;
 }
 
@@ -239,7 +181,7 @@ watch(
                   group.status !== 'error' && !ch.compact,
               },
             ]"
-            :style="{ '--chapter-progress': `${pct(ch.segmentProgress)}%` }"
+            :style="{ '--chapter-progress': `${ch.progress ?? 0}%` }"
             :title="description(ch)"
             :aria-label="description(ch)"
             @click="emit('preview', ch.chapterId)"
@@ -249,12 +191,10 @@ watch(
                 {{ ch.kind === 'metadata' ? '信息' : `#${ch.order}` }}
               </span>
               <span
-                v-if="ch.segmentProgress"
+                v-if="ch.progress !== undefined"
                 class="text-[10px]/none whitespace-nowrap"
               >
-                {{ ch.segmentProgress.completed }}/{{
-                  ch.segmentProgress.total
-                }}
+                {{ Math.round(ch.progress) }}%
               </span>
             </template>
             <template v-else>

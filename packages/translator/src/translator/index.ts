@@ -1,17 +1,8 @@
 import type { Translator } from '@/types';
 
-import {
-  OpenAiTranslator,
-  type OpenAiTranslatorConfig,
-} from './translator/llm';
-import {
-  SakuraTranslator,
-  type SakuraTranslatorConfig,
-} from './translator/sakura';
-import {
-  YoudaoTranslator,
-  type YoudaoTranslatorConfig,
-} from './translator/youdao';
+import { OpenAiTranslator, type OpenAiTranslatorConfig } from './llm';
+import { SakuraTranslator, type SakuraTranslatorConfig } from './sakura';
+import { YoudaoTranslator, type YoudaoTranslatorConfig } from './youdao';
 
 export type TranslatorConfig =
   | ({ kind: 'openai' } & OpenAiTranslatorConfig)

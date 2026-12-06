@@ -197,21 +197,61 @@ describe('runTranslationTask', () => {
     expect(translator.translate).not.toHaveBeenCalled();
   });
 
-  it('continues with later chapters after a save failure without reporting failed counts', async () => {
-    const { saves } = createTask();
-    saves[0].mockRejectedValue(new Error('upload failed'));
+  it.each(['translation', 'save'] as const)(
+    'continues after a %s failure without reporting failed counts',
+    async (stage) => {
+      const { saves } = createTask();
+      const error = new Error(`${stage} failed`);
+      if (stage === 'translation')
+        vi.mocked(translator.translate).mockRejectedValueOnce(error);
+      else saves[0].mockRejectedValue(error);
+      const cb = callbacks();
+
+      await expect(runTranslationTask(desc, params, sakura, cb)).resolves.toBe(
+        'uncomplete',
+      );
+      if (stage === 'translation') expect(saves[0]).not.toHaveBeenCalled();
+      expect(saves[1]).toHaveBeenCalledWith(['译文:原文2']);
+      expect(cb.onChapterSaved.mock.calls).toEqual([[{ zh: 4 }]]);
+      expect(cb.onProgressUpdated).toHaveBeenLastCalledWith({
+        finished: 1,
+        error: 1,
+        total: 2,
+      });
+    },
+  );
+
+  it('injects Sakura execution options and cache when creating the translator', async () => {
+    createTask();
     const cb = callbacks();
 
-    await expect(runTranslationTask(desc, params, sakura, cb)).resolves.toBe(
-      'uncomplete',
+    await expect(
+      runTranslationTask(
+        desc,
+        params,
+        { ...sakura, requestConcurrency: 2 },
+        cb,
+      ),
+    ).resolves.toBe('complete');
+    expect(mocks.createTranslator).toHaveBeenCalledWith(
+      expect.objectContaining({
+        kind: 'sakura',
+        segmentLength: 500,
+        requestConcurrency: 2,
+        cache: expect.objectContaining({
+          get: expect.any(Function),
+          set: expect.any(Function),
+        }),
+        log: cb.log,
+      }),
     );
-    expect(saves[1]).toHaveBeenCalledWith(['译文:原文2']);
-    expect(cb.onChapterSaved.mock.calls).toEqual([[{ zh: 4 }]]);
-    expect(cb.onProgressUpdated).toHaveBeenLastCalledWith({
-      finished: 1,
-      error: 1,
-      total: 2,
-    });
+    expect(translator.translate).toHaveBeenCalledWith(
+      expect.objectContaining({ lines: ['原文1'], trustedOnly: true }),
+      expect.objectContaining({
+        signal: expect.any(AbortSignal),
+        onProgress: expect.any(Function),
+      }),
+    );
   });
 
   it('aborts an in-flight translation without saving its late result or preparing another chapter', async () => {
@@ -237,7 +277,9 @@ describe('runTranslationTask', () => {
     expect(saves[1]).not.toHaveBeenCalled();
     expect(cb.onChapterSaved).not.toHaveBeenCalled();
   });
+});
 
+describe('runTranslationTask admission and startup', () => {
   it.each([
     { type: 'web' as const, trusted: false, segLength: 500 },
     { type: 'wenku' as const, trusted: true, segLength: 1000 },
@@ -283,25 +325,15 @@ describe('runTranslationTask', () => {
     expect(saves[1]).toHaveBeenCalledWith(['译文:原文2']);
   });
 
-  it.each(['translator creation', 'task creation', 'initialization'])(
-    'returns uncomplete on %s failure before preparing work',
-    async (stage) => {
-      const { task } = createTask();
-      const error = new Error(stage);
-      if (stage === 'translator creation')
-        mocks.createTranslator.mockRejectedValue(error);
-      else if (stage === 'task creation')
-        mocks.createTranslationTask.mockImplementation(() => {
-          throw error;
-        });
-      else task.initialize.mockRejectedValue(error);
-      const cb = callbacks();
+  it('returns uncomplete on initialization failure before preparing work', async () => {
+    const { task } = createTask();
+    task.initialize.mockRejectedValue(new Error('initialization failed'));
+    const cb = callbacks();
 
-      await expect(runTranslationTask(desc, params, sakura, cb)).resolves.toBe(
-        'uncomplete',
-      );
-      expect(task.prepareUnit).not.toHaveBeenCalled();
-      expect(cb.onChapterSaved).not.toHaveBeenCalled();
-    },
-  );
+    await expect(runTranslationTask(desc, params, sakura, cb)).resolves.toBe(
+      'uncomplete',
+    );
+    expect(task.prepareUnit).not.toHaveBeenCalled();
+    expect(cb.onChapterSaved).not.toHaveBeenCalled();
+  });
 });

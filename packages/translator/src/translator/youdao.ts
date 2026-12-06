@@ -1,13 +1,25 @@
 import type { KyInstance } from 'ky';
 
-import type { Logger, TranslateRequest, Translator } from '@/types';
+import type {
+  Logger,
+  TranslationText,
+  TranslationExecution,
+  Translator,
+} from '@/types';
+import { translatorLoads } from '@/scheduling';
+import type {
+  SegmentTranslateRequest,
+  SegmentBackend,
+  SegmentExecutorOptions,
+} from '@/segment/types';
 import { RegexUtil, safeJson } from '@/utils';
 
 import { TranslationUnavailable } from '@/errors';
 import { createYoudaoApi, type YoudaoTranslateResult } from './youdao-client';
 import { createGlossaryCodec } from './youdao-glossary';
+import { SegmentExecutor } from '@/segment/executor';
 
-export type YoudaoTranslatorConfig = {
+export type YoudaoTranslatorConfig = SegmentExecutorOptions & {
   client: KyInstance;
   log?: Logger;
 };
@@ -16,10 +28,18 @@ export class YoudaoTranslator implements Translator {
   readonly trusted = true;
   private api: ReturnType<typeof createYoudaoApi>;
   readonly log: Logger;
+  private readonly executor: SegmentExecutor;
+  private readonly backend: SegmentBackend;
 
   constructor(config: YoudaoTranslatorConfig) {
+    this.executor = new SegmentExecutor(config);
+    translatorLoads.set(this, this.executor);
     this.api = createYoudaoApi(config.client);
     this.log = config.log ?? (() => {});
+    this.backend = {
+      log: this.log,
+      translate: (request) => this.translateSegment(request),
+    };
   }
 
   async init() {
@@ -38,11 +58,15 @@ export class YoudaoTranslator implements Translator {
     return this;
   }
 
-  async translate({
+  translate(text: TranslationText, execution: TranslationExecution) {
+    return this.executor.translate(this.backend, text, execution);
+  }
+
+  async translateSegment({
     lines,
     context,
     signal,
-  }: TranslateRequest): Promise<string[]> {
+  }: SegmentTranslateRequest): Promise<string[]> {
     // 有道不支持提示词术语表，先用占位符替换，译完再还原。
     const codec = createGlossaryCodec(context?.glossary ?? {});
     const encoded = codec.encode(lines);
@@ -87,16 +111,20 @@ export class YoudaoTranslator implements Translator {
       case 40: {
         this.log('警告：语言类型错误，正在尝试自动修复');
         const langs = ['en', 'ja', 'ko'] as const;
-        const langResults = await Promise.all(
-          langs.map((lang) => translateWorker(encoded, lang)),
-        );
-        const idx = langResults.findIndex(({ json }) => json?.code === 0);
-        if (idx === -1) {
+        let repaired = false;
+        for (const lang of langs) {
+          signal?.throwIfAborted();
+          const result = await translateWorker(encoded, lang);
+          if (result.json?.code !== 0) continue;
+          decoded = result.raw;
+          decodedJson = result.json;
+          this.log(`修正成功：已使用 ${lang} 重新翻译`);
+          repaired = true;
+          break;
+        }
+        if (!repaired) {
           throw new TranslationUnavailable('有道无法判断原文语言');
         }
-        this.log(`修正成功：已使用 ${langs[idx]} 重新翻译`);
-        ({ raw: decoded, json: decodedJson } = langResults[idx]);
-        decodedJson = decodedJson!;
         break;
       }
       case 50:

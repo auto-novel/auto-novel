@@ -1,6 +1,6 @@
-import { TranslationPipeline } from '@auto-novel/translator';
 import {
   createSingleTaskTranslator,
+  getSakuraSegmentLength,
   type SingleTaskTranslatorConfig,
 } from './translate-lines';
 
@@ -10,7 +10,7 @@ import type {
   TranslateTaskDesc,
   TranslateTaskOptions,
 } from './tasks/task-descriptor';
-import { WorkPreparer } from './prepare-work';
+import { awaitWithSignal, WorkPreparer } from './prepare-work';
 import { IndexedDbSegmentCache } from './segment-cache';
 import { TaskState } from './task-state';
 import { createTranslationTask } from './tasks/create-task';
@@ -34,20 +34,22 @@ export async function runTranslationTask(
   callbacks: TaskCallbacks,
   signal = new AbortController().signal,
 ): Promise<'complete' | 'uncomplete' | 'abort'> {
-  let pipeline: TranslationPipeline | undefined;
   try {
     signal.throwIfAborted();
-    const segmentLength =
-      config.id === 'sakura' ? (config.segLength ?? 500) : 3500;
-    const translator = await createSingleTaskTranslator(config, callbacks.log);
+    const hasNonstandardSegmentLength =
+      config.id === 'sakura' && getSakuraSegmentLength(config) !== 500;
+    const translator = await createSingleTaskTranslator(
+      config,
+      callbacks.log,
+      config.id === 'sakura'
+        ? new IndexedDbSegmentCache('sakura-seg-cache')
+        : undefined,
+    );
     signal.throwIfAborted();
     if (desc.type !== 'local') {
-      if (
-        !translator.trusted ||
-        (config.id === 'sakura' && segmentLength !== 500)
-      ) {
+      if (!translator.trusted || hasNonstandardSegmentLength) {
         callbacks.log(
-          config.id === 'sakura' && segmentLength !== 500
+          hasNonstandardSegmentLength
             ? '分段长度不是500'
             : (translator.untrustedReason ?? '翻译器不可信，无法上传译文'),
         );
@@ -55,14 +57,6 @@ export async function runTranslationTask(
       }
     }
 
-    pipeline = new TranslationPipeline({
-      segmentLength,
-      cache:
-        config.id === 'sakura'
-          ? new IndexedDbSegmentCache('sakura-seg-cache')
-          : undefined,
-    });
-    pipeline.registerTranslator(translator);
     const task = createTranslationTask(desc, config.id, params);
     callbacks.log('获取翻译任务');
     await task.initialize({ signal, onLog: callbacks.log });
@@ -88,8 +82,27 @@ export async function runTranslationTask(
         signal,
       );
       if (work) {
-        await pipeline.submit(work, signal);
-        await pipeline.drain();
+        try {
+          const lines = await awaitWithSignal(
+            translator.translate(work.input, {
+              signal,
+              onProgress: work.input.onProgress ?? (() => {}),
+              onUpdate: work.input.onUpdate,
+            }),
+            signal,
+          );
+          signal.throwIfAborted();
+          await work.complete(lines);
+        } catch (error) {
+          if (
+            signal.aborted ||
+            (error instanceof Error && error.name === 'AbortError')
+          ) {
+            work.abort();
+            throw error;
+          }
+          work.fail(error);
+        }
       }
     }
     signal.throwIfAborted();
@@ -106,8 +119,5 @@ export async function runTranslationTask(
     }
     callbacks.log(`发生错误，结束翻译任务：${error}`);
     return 'uncomplete';
-  } finally {
-    pipeline?.dispose();
-    await pipeline?.drain();
   }
 }

@@ -13,7 +13,7 @@ import WorkspaceActionButton from '../WorkspaceActionButton.vue';
 import GptWorkerDialog from './GptWorkerDialog.vue';
 import TrialTranslationDialog from './TrialTranslationDialog.vue';
 import SakuraWorkerDialog from './SakuraWorkerDialog.vue';
-import { createTranslator, TranslationPipeline } from '@auto-novel/translator';
+import { createTranslator } from '@auto-novel/translator';
 import type {
   GptPipelineWorker,
   SakuraWorker,
@@ -25,8 +25,6 @@ const props = defineProps<{
   translatorId: WorkspaceTranslatorId;
   worker: GptPipelineWorker | SakuraWorker;
   running: boolean;
-  currentConcurrency: number;
-  errorCount: number;
 }>();
 
 const emit = defineEmits<{
@@ -54,19 +52,12 @@ function openInteractiveDialog() {
   showInteractiveDialog.value = true;
 }
 
-function isWorkerActive(): boolean {
-  return props.currentConcurrency > 0;
-}
-
 const testWorker = async () => {
   const textJp = [
     '国境の長いトンネルを抜けると雪国であった。夜の底が白くなった。信号所に汽車が止まった。',
   ];
   const reasoningLogs: string[] = [];
-  // 与工作区走同一条流水线，顺带验证重试、校验与降级。
-  const pipeline = new TranslationPipeline({
-    segmentLength: props.translatorId === 'sakura' ? 500 : undefined,
-  });
+  // 与工作区使用相同的翻译器配置，验证内置重试、校验与降级。
   await Toast.promise(
     createTranslator({
       ...toTranslatorConfig(props.translatorId, props.worker),
@@ -74,9 +65,10 @@ const testWorker = async () => {
         if (msg.startsWith('思考：')) reasoningLogs.push(msg);
       },
     }).then(async (translator) => {
-      pipeline.registerTranslator(translator, { concurrency: 1 });
-      const { lines, failed } = await pipeline.translate({ lines: textJp });
-      if (failed.length > 0) throw failed[0].error;
+      const lines = await translator.translate(
+        { lines: textJp },
+        { signal: new AbortController().signal, onProgress: () => {} },
+      );
       const parts = [`原文：${textJp[0]}`, `译文：${lines.join('')}`];
       if (reasoningLogs.length) parts.push(reasoningLogs.join('\n'));
       return parts.join('\n');
@@ -90,7 +82,6 @@ const testWorker = async () => {
       Toast.success(result);
     })
     .catch(() => {});
-  pipeline.dispose();
 };
 </script>
 
@@ -115,32 +106,22 @@ const testWorker = async () => {
             {{ worker.endpoint }}
           </span>
           <span class="ml-1.5 inline-flex items-center gap-1.5">
-            <span class="font-semibold tabular-nums">
-              {{ currentConcurrency }} / {{ worker.concurrency ?? 1 }}
-            </span>
             <span
               :class="[
                 'size-2 shrink-0 rounded-full',
                 'transition-[background,box-shadow] duration-300 ease-in-out',
-                isWorkerActive()
+                running
                   ? 'bg-success shadow-[0_0_6px_var(--ui-success)]'
                   : 'bg-current',
               ]"
               aria-hidden="true"
             />
             <span
-              v-if="running && !isWorkerActive()"
+              v-if="running"
               :class="statusBadgeClass"
               class="bg-muted text-default"
             >
-              待机
-            </span>
-            <span
-              v-if="errorCount"
-              :class="statusBadgeClass"
-              class="bg-error/10 text-error"
-            >
-              ✕ {{ errorCount }}
+              已启动
             </span>
           </span>
         </span>

@@ -1,13 +1,13 @@
 import { SHA256 } from 'crypto-es/lib/sha256';
-import type { PromptBuilder, SegmentContext } from './types';
-import { splitPassthroughLines } from './pipeline/lines';
+import type { PromptBuilder, PromptContext } from '@/types';
+import { splitPassthroughLines } from '@/lines';
 
 export function createTranslationCacheKey(
   model: string | undefined,
   lines: readonly string[],
   promptBuilder: PromptBuilder,
   trusted: boolean,
-  context?: SegmentContext,
+  context?: PromptContext,
 ): string | undefined {
   if (!model?.trim()) return undefined;
   const { content } = splitPassthroughLines(lines);
