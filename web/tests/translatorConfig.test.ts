@@ -1,8 +1,27 @@
 import { describe, expect, it } from 'vite-plus/test';
 
 import { toTranslatorConfig } from '../src/model/Translator';
+import { harnessPresets } from '@auto-novel/translator/metadata';
 
 describe('workspace translator config', () => {
+  it('resolves a Harness preset through the same translator config factory', () => {
+    expect(
+      toTranslatorConfig('gpt', {
+        id: 'harness',
+        endpoint: 'https://ignored.example.com',
+        key: 'secret',
+        model: 'deepseek-v4-flash',
+        preset: 'deepseek',
+        concurrency: 2,
+      }),
+    ).toEqual({
+      kind: 'harness',
+      preset: harnessPresets[0].models[0],
+      key: 'secret',
+      requestConcurrency: 2,
+    });
+  });
+
   it('uses Sakura segmentation and default request concurrency', () => {
     expect(
       toTranslatorConfig('sakura', { id: 'local', endpoint: 'http://local' }),
