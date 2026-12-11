@@ -121,6 +121,64 @@ function hrefLastSegment(href: string | undefined): string | undefined {
   return index === -1 ? normalized : normalized.slice(index + 1);
 }
 
+function chapterPageUrl(novelId: string, chapterNo: string): string {
+  return chapterNo === 'default'
+    ? `https://ncode.syosetu.com/${novelId}`
+    : `https://ncode.syosetu.com/${novelId}/${chapterNo}/`;
+}
+
+const NOVEL_DATA_ID_PATTERN = /noveldataid\/(\d+)/;
+
+function extractNovelDataId($: CheerioAPI): string | undefined {
+  const dataUrl =
+    $('[data-url*="noveldataid/"]').first().attr('data-url') ??
+    $('[data-url*="noveldataid"]').first().attr('data-url');
+  return dataUrl?.match(NOVEL_DATA_ID_PATTERN)?.[1];
+}
+
+/** 目录页内部结构：chapterNo 是 URL 中的当前显示序号，不是稳定身份。 */
+type RawTocEntry = {
+  title: string;
+  chapterNo?: string;
+  createAt?: string;
+};
+
+function parseTocPage($: CheerioAPI): RawTocEntry[] {
+  return $('div.p-eplist')
+    .first()
+    .children()
+    .map((_, element) => {
+      const item = $(element);
+      const link = item.find('a').first();
+
+      if (link.length === 0) {
+        return {
+          title: item.text().trim(),
+          createAt: undefined,
+        } satisfies RawTocEntry;
+      }
+
+      const createAtText = item
+        .find('div.p-eplist__update')
+        .contents()
+        .filter((_, node) => node.type === 'text')
+        .first()
+        .text()
+        .trim();
+      const createAt = parseJapanDateString(
+        'yyyy/MM/dd HH:mm',
+        createAtText,
+      )?.toISOString();
+
+      return {
+        title: link.text().trim(),
+        chapterNo: hrefLastSegment(link.attr('href')),
+        createAt,
+      } satisfies RawTocEntry;
+    })
+    .get();
+}
+
 export class Syosetu implements WebNovelProvider<GetRankOptions> {
   readonly id = 'syosetu';
   readonly version = '2.0.0';
@@ -130,6 +188,14 @@ export class Syosetu implements WebNovelProvider<GetRankOptions> {
   private options: {
     concurrency: number;
   };
+
+  /** novelId -> (noveldataid -> 当前 URL 序号)。 */
+  private readonly chapterMaps = new Map<
+    string,
+    { mapping: Map<string, string>; expiresAt: number }
+  >();
+
+  private static readonly CHAPTER_MAP_TTL_MS = 6 * 60 * 60 * 1000;
 
   constructor(
     client: KyInstance,
@@ -229,6 +295,116 @@ export class Syosetu implements WebNovelProvider<GetRankOptions> {
     };
   }
 
+  private getCachedChapterMap(novelId: string): Map<string, string> | undefined {
+    const cached = this.chapterMaps.get(novelId);
+    if (cached == null || cached.expiresAt <= Date.now()) {
+      this.chapterMaps.delete(novelId);
+      return undefined;
+    }
+    return cached.mapping;
+  }
+
+  private cacheChapterMap(novelId: string, mapping: Map<string, string>) {
+    this.chapterMaps.set(novelId, {
+      mapping,
+      expiresAt: Date.now() + Syosetu.CHAPTER_MAP_TTL_MS,
+    });
+  }
+
+  private async buildTocFromFirstPage(
+    novelId: string,
+    $: CheerioAPI,
+  ): Promise<{ toc: WebNovelTocItem[]; mapping: Map<string, string> }> {
+    let rawToc: RawTocEntry[];
+    if ($('div.p-eplist').first().length === 0) {
+      rawToc = [{ title: '无名', chapterNo: 'default' }];
+    } else {
+      const lastPageHref = $('.c-pager__item--last').first().attr('href');
+      const totalPages = Number(lastPageHref?.split('/?p=')[1] ?? '1') || 1;
+      rawToc = parseTocPage($);
+      const limit = pLimit(this.options.concurrency);
+      const remaining = await Promise.all(
+        Array.from({ length: Math.max(0, totalPages - 1) }, (_, index) =>
+          limit(async () => {
+            const $page = await fetchDocument(
+              this.client,
+              `https://ncode.syosetu.com/${novelId}/?p=${index + 2}`,
+            );
+            return parseTocPage($page);
+          }),
+        ),
+      );
+      rawToc.push(...remaining.flat());
+    }
+
+    // Narou 的 /N/ 只是当前显示顺序；章节稳定主键是章节页反应按钮里的
+    // noveldataid。没有公开批量接口，只能逐章读取。
+    const limit = pLimit(this.options.concurrency);
+    const stableIdByChapterNo = new Map<string, string>();
+    const mapping = new Map<string, string>();
+    await Promise.all(
+      rawToc
+        .filter((entry) => entry.chapterNo != null)
+        .map((entry) =>
+          limit(async () => {
+            const chapterNo = entry.chapterNo!;
+            try {
+              const $chapter = await fetchDocument(
+                this.client,
+                chapterPageUrl(novelId, chapterNo),
+              );
+              const stableId = extractNovelDataId($chapter);
+              if (stableId) {
+                stableIdByChapterNo.set(chapterNo, stableId);
+                mapping.set(stableId, chapterNo);
+              }
+            } catch {
+              // 单章抓取失败时保留 URL 序号，至少不阻断整本目录。
+            }
+          }),
+        ),
+    );
+
+    this.cacheChapterMap(novelId, mapping);
+    const toc = rawToc.map(
+      (entry): WebNovelTocItem => ({
+        title: entry.title,
+        chapterId:
+          entry.chapterNo == null
+            ? undefined
+            : (stableIdByChapterNo.get(entry.chapterNo) ?? entry.chapterNo),
+        createAt: entry.createAt,
+      }),
+    );
+    return { toc, mapping };
+  }
+
+  private async fetchToc(novelId: string) {
+    const $ = await fetchDocument(
+      this.client,
+      `https://ncode.syosetu.com/${novelId}`,
+    );
+    return this.buildTocFromFirstPage(novelId, $);
+  }
+
+  private async ensureChapterMap(novelId: string): Promise<Map<string, string>> {
+    const cached = this.getCachedChapterMap(novelId);
+    if (cached) return cached;
+    const { mapping } = await this.fetchToc(novelId);
+    return mapping;
+  }
+
+  private async fetchChapterPage(
+    novelId: string,
+    chapterNo: string,
+  ): Promise<{ $: CheerioAPI; novelDataId?: string }> {
+    const $ = await fetchDocument(
+      this.client,
+      chapterPageUrl(novelId, chapterNo),
+    );
+    return { $, novelDataId: extractNovelDataId($) };
+  }
+
   async getMetadata(novelId: string): Promise<WebNovelMetadata> {
     const [$, $info] = await Promise.all([
       fetchDocument(this.client, `https://ncode.syosetu.com/${novelId}`),
@@ -309,76 +485,7 @@ export class Syosetu implements WebNovelProvider<GetRankOptions> {
     const introduction = row('あらすじ').text().trim();
     if (!introduction) throw new CrawlerParseError('简介解析失败');
 
-    let toc: WebNovelTocItem[];
-    if ($('div.p-eplist').first().length === 0) {
-      toc = [
-        {
-          title: '无名',
-          chapterId: 'default',
-          createAt: undefined,
-        },
-      ];
-    } else {
-      const lastPageHref = $('.c-pager__item--last').first().attr('href');
-      const totalPages = Number(lastPageHref?.split('/?p=')[1] ?? '1') || 1;
-      const limit = pLimit(this.options.concurrency);
-
-      function parseTocPage($: CheerioAPI): WebNovelTocItem[] {
-        return $('div.p-eplist')
-          .first()
-          .children()
-          .map((_, element) => {
-            const item = $(element);
-            const link = item.find('a').first();
-
-            if (link.length === 0) {
-              return {
-                title: item.text().trim(),
-                chapterId: undefined,
-                createAt: undefined,
-              } satisfies WebNovelTocItem;
-            }
-
-            const createAtText = item
-              .find('div.p-eplist__update')
-              .contents()
-              .filter((_, node) => node.type === 'text')
-              .first()
-              .text()
-              .trim();
-            const createAt = parseJapanDateString(
-              'yyyy/MM/dd HH:mm',
-              createAtText,
-            )?.toISOString();
-
-            return {
-              title: link.text().trim(),
-              chapterId: hrefLastSegment(link.attr('href')),
-              createAt,
-            } satisfies WebNovelTocItem;
-          })
-          .get();
-      }
-
-      toc = parseTocPage($);
-      const tocPageNumbers = Array.from(
-        { length: Math.max(0, totalPages - 1) },
-        (_, index) => index + 2,
-      );
-      const pageTocs = await Promise.all(
-        tocPageNumbers.map((page) =>
-          limit(async () => {
-            const $page = await fetchDocument(
-              this.client,
-              `https://ncode.syosetu.com/${novelId}/?p=${page}`,
-            );
-
-            return parseTocPage($page);
-          }),
-        ),
-      );
-      toc.push(...pageTocs.flat());
-    }
+    const { toc } = await this.buildTocFromFirstPage(novelId, $);
 
     return {
       title,
@@ -397,13 +504,36 @@ export class Syosetu implements WebNovelProvider<GetRankOptions> {
     novelId: string,
     chapterId: string,
   ): Promise<WebNovelChapter> {
-    const url =
-      chapterId === 'default'
-        ? `https://ncode.syosetu.com/${novelId}`
-        : `https://ncode.syosetu.com/${novelId}/${chapterId}`;
+    const mapping = await this.ensureChapterMap(novelId);
+    const isStableId = mapping.has(chapterId);
+    // 兼容旧目录：历史数据把 URL 序号直接当作 chapterId。
+    let locator = isStableId
+      ? mapping.get(chapterId)!
+      : chapterId === 'default'
+        ? 'default'
+        : chapterId;
 
-    const $ = await fetchDocument(this.client, url);
+    let page = await this.fetchChapterPage(novelId, locator);
+    if (
+      isStableId &&
+      page.novelDataId != null &&
+      page.novelDataId !== chapterId
+    ) {
+      // 源站发生插入/重排，缓存里的 URL 序号已失效，重建映射后重试一次。
+      this.chapterMaps.delete(novelId);
+      const rebuilt = await this.ensureChapterMap(novelId);
+      const newLocator = rebuilt.get(chapterId);
+      if (newLocator == null) {
+        throw new CrawlerParseError(`无法解析章节唯一 ID：${chapterId}`);
+      }
+      locator = newLocator;
+      page = await this.fetchChapterPage(novelId, locator);
+      if (page.novelDataId != null && page.novelDataId !== chapterId) {
+        throw new CrawlerParseError(`章节唯一 ID 与源站不一致：${chapterId}`);
+      }
+    }
 
+    const $ = page.$;
     $('rp, rt').remove();
 
     const paragraphs = $('div.p-novel__body > div > p')

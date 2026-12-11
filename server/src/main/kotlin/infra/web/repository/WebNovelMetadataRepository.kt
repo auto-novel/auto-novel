@@ -12,10 +12,8 @@ import infra.oplog.WebNovelTocMergeHistory
 import infra.web.*
 import infra.web.datasource.WebNovelEsDataSource
 import infra.web.datasource.WebNovelHttpDataSource
-import infra.web.datasource.providers.Hameln
 import infra.web.datasource.providers.Pixiv
 import infra.web.datasource.providers.RemoteNovelListItem
-import infra.web.datasource.providers.Syosetu
 import kotlinx.coroutines.flow.firstOrNull
 import kotlinx.coroutines.flow.toList
 import kotlinx.datetime.Clock
@@ -325,7 +323,7 @@ class WebNovelMetadataRepository(
         val merged = mergeToc(
             remoteToc = remote.toc,
             localToc = local.toc,
-            isIdUnstable = isProviderIdUnstable(providerId)
+            isIdUnstable = false,
         )
         if (merged.reviewReason != null) {
             tocMergeHistoryCollection
@@ -500,10 +498,6 @@ fun WebNovel.toOutline(
         extra = null,
         updateAt = updateAt,
     )
-
-fun isProviderIdUnstable(providerId: String): Boolean {
-    return providerId == Syosetu.id || providerId == Hameln.id
-}
 
 data class MergedResult(
     val toc: List<WebNovelTocItem>,

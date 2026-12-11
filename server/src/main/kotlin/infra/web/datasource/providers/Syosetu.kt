@@ -12,13 +12,25 @@ import io.ktor.http.*
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.sync.Semaphore
+import kotlinx.coroutines.sync.withPermit
 import org.jsoup.nodes.Document
+import java.util.concurrent.ConcurrentHashMap
 
 class Syosetu(
     private val client: HttpClient,
 ) : WebNovelProvider {
+    private data class ChapterMapCache(
+        val mapping: Map<String, String>,
+        val expiresAt: Long,
+    )
+
+    /** novelId -> (noveldataid -> 当前 URL 序号)。 */
+    private val chapterMaps = ConcurrentHashMap<String, ChapterMapCache>()
+
     companion object {
         const val id = "syosetu"
+        private const val CHAPTER_MAP_TTL_MS = 6 * 60 * 60 * 1000L
 
         suspend fun addCookies(cookies: CookiesStorage) {
             cookies.addCookie(
@@ -146,6 +158,79 @@ class Syosetu(
         )
     }
 
+    private fun chapterUrl(novelId: String, chapterNo: String): String =
+        if (chapterNo == "default") "https://ncode.syosetu.com/$novelId"
+        else "https://ncode.syosetu.com/$novelId/$chapterNo/"
+
+    private fun cachedChapterMap(novelId: String): Map<String, String>? {
+        val cached = chapterMaps[novelId] ?: return null
+        if (cached.expiresAt <= System.currentTimeMillis()) {
+            chapterMaps.remove(novelId, cached)
+            return null
+        }
+        return cached.mapping
+    }
+
+    private fun cacheChapterMap(novelId: String, mapping: Map<String, String>) {
+        chapterMaps[novelId] = ChapterMapCache(
+            mapping = mapping,
+            expiresAt = System.currentTimeMillis() + CHAPTER_MAP_TTL_MS,
+        )
+    }
+
+    private suspend fun fetchChapterDocument(
+        novelId: String,
+        chapterNo: String,
+    ): Document = client.get(chapterUrl(novelId, chapterNo)).document()
+
+    private fun extractNovelDataId(doc: Document): String? {
+        val dataUrl = doc.selectFirst("[data-url*=noveldataid]")?.attr("data-url")
+            ?: return null
+        return Regex("""noveldataid/(\d+)""").find(dataUrl)?.groupValues?.get(1)
+    }
+
+    private suspend fun fetchNovelDataId(
+        novelId: String,
+        chapterNo: String,
+    ): String? = extractNovelDataId(fetchChapterDocument(novelId, chapterNo))
+
+    /**
+     * Narou 的 /N/ 只是当前显示顺序；章节稳定主键是章节页反应按钮里的
+     * noveldataid。没有公开批量接口，只能逐章读取。
+     */
+    private suspend fun attachStableChapterIds(
+        novelId: String,
+        toc: List<RemoteNovelMetadata.TocItem>,
+    ): List<RemoteNovelMetadata.TocItem> {
+        val semaphore = Semaphore(2)
+        val resolved = coroutineScope {
+            toc.map { item ->
+                async {
+                    val chapterNo = item.chapterId ?: return@async item to null
+                    val stableId = semaphore.withPermit {
+                        runCatching { fetchNovelDataId(novelId, chapterNo) }.getOrNull()
+                    }
+                    item to stableId
+                }
+            }.awaitAll()
+        }
+
+        val mapping = resolved.mapNotNull { (item, stableId) ->
+            stableId?.let { it to item.chapterId!! }
+        }.toMap()
+        cacheChapterMap(novelId, mapping)
+        return resolved.map { (item, stableId) ->
+            if (stableId != null) item.copy(chapterId = stableId) else item
+        }
+    }
+
+    private suspend fun chapterMap(novelId: String): Map<String, String> {
+        cachedChapterMap(novelId)?.let { return it }
+        // 缓存缺失时用一次目录解析补齐（通常由 getMetadata 预热）。
+        runCatching { getMetadata(novelId) }
+        return cachedChapterMap(novelId) ?: emptyMap()
+    }
+
     override suspend fun getMetadata(novelId: String): RemoteNovelMetadata {
         val (doc1, doc2) = coroutineScope {
             val url1 = "https://ncode.syosetu.com/$novelId"
@@ -219,7 +304,7 @@ class Syosetu(
         val introduction = row("あらすじ")!!
             .text()
 
-        val toc = if (doc1.selectFirst("div.p-eplist") == null) {
+        val rawToc = if (doc1.selectFirst("div.p-eplist") == null) {
             listOf(
                 RemoteNovelMetadata.TocItem(
                     title = "无名",
@@ -266,6 +351,7 @@ class Syosetu(
                     .flatten()
             tocFirstPage + tocRemainingPages
         }
+        val toc = attachStableChapterIds(novelId, rawToc)
         return RemoteNovelMetadata(
             title = title,
             authors = listOf(author),
@@ -280,10 +366,36 @@ class Syosetu(
     }
 
     override suspend fun getChapter(novelId: String, chapterId: String): RemoteChapter {
-        val url =
-            if (chapterId == "default") "https://ncode.syosetu.com/$novelId"
-            else "https://ncode.syosetu.com/$novelId/$chapterId"
-        val doc = client.get(url).document()
+        var mapping = chapterMap(novelId)
+        val isStableId = mapping.containsKey(chapterId)
+        // 兼容旧目录：历史数据把 URL 序号直接当作 chapterId。
+        var chapterNo = mapping[chapterId] ?: chapterId
+
+        var doc = try {
+            fetchChapterDocument(novelId, chapterNo)
+        } catch (e: Exception) {
+            if (!isStableId) throw e
+            chapterMaps.remove(novelId)
+            mapping = chapterMap(novelId)
+            chapterNo = mapping[chapterId] ?: throw e
+            fetchChapterDocument(novelId, chapterNo)
+        }
+
+        if (isStableId) {
+            val actualId = extractNovelDataId(doc)
+            if (actualId != null && actualId != chapterId) {
+                // 源站发生插入/重排，缓存里的 URL 序号已失效，重建后重试一次。
+                chapterMaps.remove(novelId)
+                mapping = chapterMap(novelId)
+                chapterNo = mapping[chapterId]
+                    ?: throw RuntimeException("无法解析章节唯一 ID：$chapterId")
+                doc = fetchChapterDocument(novelId, chapterNo)
+                if (extractNovelDataId(doc).let { it != null && it != chapterId }) {
+                    throw RuntimeException("章节唯一 ID 与源站不一致：$chapterId")
+                }
+            }
+        }
+
         doc.select("rp").remove()
         doc.select("rt").remove()
         val paragraphs = doc.select("div.p-novel__body > div > p").map { p ->
