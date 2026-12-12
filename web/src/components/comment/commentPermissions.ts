@@ -18,6 +18,7 @@ export function getCommentPermissions(
     canEdit,
     canDelete: signedIn && (viewer.asAdmin || canEdit),
     canBlockAuthor: signedIn && !owner,
+    canReport: signedIn && !owner,
     canModerateAuthor: signedIn && viewer.asAdmin && !owner,
     showActions:
       published || (signedIn && viewer.asAdmin && comment.status === 1),
