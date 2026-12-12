@@ -14,7 +14,7 @@
   "dependencies": {
     "@auto-novel/crawler": "workspace:*",
     "@auto-novel/translator": "workspace:*",
-    "@novelia/web-kit": "github:auto-novel/web-kit#6931266c093b98074e1ab49b88a5471aa2f20d78",
+    "@novelia/web-kit": "github:auto-novel/web-kit#3e2944dea44b4dfb31d1c4cde5bddea1eff13fc2",
     "@nuxt/ui": "^4.12.0",
     "@pinia/colada": "^1.4.4",
     "@vicons/material": "^0.13.0",
