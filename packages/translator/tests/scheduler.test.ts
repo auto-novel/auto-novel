@@ -82,6 +82,33 @@ describe('TranslationScheduler', () => {
       expect(first).toHaveBeenCalledOnce();
     });
 
+    it.each([false, true])(
+      '同实例重新注册后等待旧调用真正结束再派发（立即取消：%s）',
+      async (abort) => {
+        const instance = scheduler();
+        const gate = deferred<string[]>();
+        const translate = vi
+          .fn(echo.translate)
+          .mockReturnValueOnce(gate.promise);
+        const translator = { trusted: false, translate };
+        const unregister = instance.register(translator);
+        const first = instance.submit({ lines: ['甲'] });
+        unregister({ abort });
+        if (abort)
+          await expect(first).rejects.toMatchObject({ name: 'AbortError' });
+
+        instance.register(translator);
+        const second = instance.submit({ lines: ['乙'] });
+        const callsBeforeRelease = translate.mock.calls.length;
+        const capacityBeforeRelease = canReserve(instance);
+        gate.resolve(['一']);
+        if (!abort) await expect(first).resolves.toEqual(['一']);
+        await expect(second).resolves.toEqual(['乙']);
+        expect(callsBeforeRelease).toBe(1);
+        expect(capacityBeforeRelease).toBe(false);
+      },
+    );
+
     it('动态优先级只影响等待任务，同值 FIFO、NaN 按零，并保留可信约束', async () => {
       const changed = vi.fn();
       const instance = scheduler({ onDemandChange: changed });

@@ -115,7 +115,10 @@ const persistDraft = () => {
       translatedSource: translatedSource.value,
       glossary: { ...glossary.value },
       error: error.value,
-      warning: warning.value,
+      warning:
+        isBusy.value && textZh.value
+          ? '上次试译未完成，未翻译的部分保留了原文。'
+          : warning.value,
     };
     sessionStorage.setItem(draftKey.value, JSON.stringify(draft));
   } catch (e) {
@@ -364,9 +367,9 @@ const downloadTranslation = () => {
   );
 };
 
-// 错误和警告属于上次结果，编辑原文不能抹去失败信息。
+// 最终译文可能与最后一次预览相同，结束时仍需更新草稿的完整性提示。
 watch(
-  [textJp, textZh, translatedSource, glossary, error, warning],
+  [textJp, textZh, translatedSource, glossary, error, warning, isBusy],
   schedulePersistDraft,
   { deep: true },
 );

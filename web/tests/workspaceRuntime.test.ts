@@ -428,6 +428,27 @@ describe('whole-chapter trusted scheduling', () => {
 });
 
 describe('timeouts and retry', () => {
+  it('requires manual retry when the translator aborts without cancellation', async () => {
+    const local = task('local');
+    mocks.translate = vi
+      .fn<Translator['translate']>()
+      .mockRejectedValueOnce(new DOMException('服务中断', 'AbortError'))
+      .mockResolvedValue(['译文']);
+    const { runtime } = setup({ local });
+    await runtime.startWorker('trusted');
+    await vi.waitFor(() =>
+      expect(runtime.taskStates.value.get('local')?.chapters[0].status).toBe(
+        'error',
+      ),
+    );
+    expect(mocks.translate).toHaveBeenCalledOnce();
+    expect(local.chapterSave).not.toHaveBeenCalled();
+
+    runtime.retryTask('local');
+    await vi.waitFor(() => expect(local.chapterSave).toHaveBeenCalledOnce());
+    expect(mocks.translate).toHaveBeenCalledTimes(2);
+  });
+
   it('releases a timed-out source reservation and ignores its late result', async () => {
     vi.useFakeTimers();
     const blocked = task('local');

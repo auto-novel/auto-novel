@@ -54,6 +54,8 @@ const MAX_BUFFERED_INPUTS = 128;
 export class TranslationScheduler {
   private readonly queue: Task[] = [];
   private readonly registrations = new Set<Registration>();
+  // 自定义翻译器按实例串行；注销后重新注册也不能绕过尚未释放的槽位。
+  private readonly busyTranslators = new WeakSet<Translator>();
   private readonly reservations = new Set<Reservation>();
   // 含已注销翻译器正在执行的任务，保证 dispose 不遗漏它们。
   private readonly tasks = new Set<Task>();
@@ -248,7 +250,9 @@ export class TranslationScheduler {
   }
 
   private pending(item: Registration): number {
-    return item.load?.pending ?? item.active.size;
+    return (
+      item.load?.pending ?? Number(this.busyTranslators.has(item.translator))
+    );
   }
 
   private target(item: Registration): number {
@@ -343,9 +347,8 @@ export class TranslationScheduler {
               MAX_BUFFERED_INPUTS,
               registration.load?.concurrency ?? 1,
             ) &&
-          (registration.load
-            ? this.pending(registration) < this.target(registration)
-            : registration.active.size < 1)
+          this.pending(registration) <
+            (registration.load ? this.target(registration) : 1)
         ) {
           const task = this.take(registration.translator.trusted);
           if (!task) break;
@@ -359,6 +362,7 @@ export class TranslationScheduler {
   }
 
   private async execute(registration: Registration, task: Task): Promise<void> {
+    if (!registration.load) this.busyTranslators.add(registration.translator);
     try {
       this.progress(task, 0);
       if (task.settled) return;
@@ -377,9 +381,19 @@ export class TranslationScheduler {
       // 进度回调可同步取消/关闭调度器，此时不可再 resolve。
       if (!task.settled) this.settle(task, undefined, result);
     } catch (error) {
-      if (!task.settled) this.settle(task, error);
+      // 主动取消已由 abort 监听器同步结算。翻译器自行中断属于失败，不能让上游当作取消重新排队。
+      if (task.settled) return;
+      const failure =
+        error instanceof Error && error.name === 'AbortError'
+          ? Object.assign(new Error(error.message || '翻译器请求中断'), {
+              cause: error,
+            })
+          : error;
+      this.settle(task, failure);
     } finally {
       // 即使取消实现不响应，也必须等真实调用完成后才释放槽。
+      if (!registration.load)
+        this.busyTranslators.delete(registration.translator);
       registration.active.delete(task);
       this.pump();
       this.notify();
