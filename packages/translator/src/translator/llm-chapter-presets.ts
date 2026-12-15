@@ -1,21 +1,20 @@
-import type { PiAiProtocol } from '@/translator/llm-client';
-
-export type HarnessOutputFormat = 'json' | 'paragraph-id' | 'lines';
+import type { ChapterOutputFormat } from '@/executor/chapter/output';
+import type { PiAiProtocol } from './llm-client';
 
 /** 每个模型独立声明协议、翻译准则、输出格式和 API 参数。 */
-export interface HarnessPreset {
+export interface ChapterPreset {
   model: string;
   endpoint: string;
   protocol: PiAiProtocol;
-  outputFormat: HarnessOutputFormat;
+  outputFormat: ChapterOutputFormat;
   rules: string;
   requestParams: Record<string, unknown>;
 }
 
-export interface HarnessPresetGroup {
+export interface ChapterPresetGroup {
   id: string;
   label: string;
-  models: HarnessPreset[];
+  models: ChapterPreset[];
 }
 
 /**
@@ -64,7 +63,7 @@ const deepseek = {
 };
 
 /** 由共享配置派生出各模型预设；界面上的模型下拉也直接读这份列表。 */
-const deepseekPresets: HarnessPreset[] = [
+const deepseekPresets: ChapterPreset[] = [
   {
     ...deepseek,
     model: 'deepseek-v4-flash',
@@ -76,28 +75,27 @@ const deepseekPresets: HarnessPreset[] = [
 ];
 
 /** 工作区入口和表单共用的预设目录；目前仅注册 DeepSeek。 */
-export const harnessPresets = [
+export const chapterPresets = [
   {
     id: 'deepseek',
     label: 'DeepSeek',
     models: deepseekPresets,
   },
-] as const satisfies readonly HarnessPresetGroup[];
+] as const satisfies readonly ChapterPresetGroup[];
 
-export type HarnessPresetId = (typeof harnessPresets)[number]['id'];
+export type ChapterPresetId = (typeof chapterPresets)[number]['id'];
 
-export function findHarnessPresetGroup(
+export function findChapterPresetGroup(
   id: string | undefined,
-): HarnessPresetGroup | undefined {
-  return harnessPresets.find((preset) => preset.id === id);
+): ChapterPresetGroup | undefined {
+  return chapterPresets.find((preset) => preset.id === id);
 }
 
-export function getHarnessModelPreset(
-  group: HarnessPresetGroup,
+export function getChapterModelPreset(
+  group: ChapterPresetGroup,
   model: string,
-): HarnessPreset {
+): ChapterPreset {
   const preset = group.models.find((preset) => preset.model === model);
-  if (!preset)
-    throw new Error(`Harness 预设 ${group.label} 中没有模型 ${model}`);
+  if (!preset) throw new Error(`整章预设 ${group.label} 中没有模型 ${model}`);
   return preset;
 }

@@ -1,12 +1,13 @@
 import type { Logger, TranslationExecution, TranslationText } from '@/types';
 import { Executor } from '../base';
-import { translateChapter, type HarnessBatch } from './harness';
-import type { HarnessPreset } from './presets';
+import {
+  translateChapter,
+  type ChapterBatch,
+  type ChapterOptions,
+} from './translate';
 import { isAbortError } from '@/utils';
 
-export interface ChapterExecutorOptions {
-  preset: HarnessPreset;
-  key: string;
+interface ChapterExecutorOptions extends ChapterOptions {
   requestConcurrency?: number;
   log?: Logger;
 }
@@ -42,7 +43,7 @@ export class ChapterExecutor extends Executor {
     execution: TranslationExecution,
   ): Promise<readonly string[]> {
     const { signal } = execution;
-    let currentBatch: HarnessBatch | undefined;
+    let currentBatch: ChapterBatch | undefined;
     let active = true;
     const tracking = () => active && !signal.aborted;
     const observe = (callback: () => void) => {
@@ -60,8 +61,9 @@ export class ChapterExecutor extends Executor {
       const lines = await translateChapter({
         source: [...text.lines],
         glossary: text.glossary ?? {},
-        preset: this.config.preset,
-        apiKey: this.config.key,
+        rules: this.config.rules,
+        outputFormat: this.config.outputFormat,
+        complete: this.config.complete,
         signal,
         onLog: (...args) => observe(() => this.config.log?.(...args)),
         onBatchStart: (batch) => {

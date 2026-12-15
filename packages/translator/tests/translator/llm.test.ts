@@ -9,6 +9,7 @@ import {
 
 import { TranslationRejected } from '../../src/errors';
 import { TRANSLATION_RETRIES } from '../../src/executor/segment/attempt';
+import { chapterPresets } from '../../src/metadata';
 import {
   OpenAiTranslator,
   OpenAiSegmentBackend,
@@ -38,6 +39,34 @@ describe('OpenAiTranslator', () => {
   afterEach(() => {
     vi.restoreAllMocks();
     vi.unstubAllGlobals();
+  });
+
+  it('整章策略按预设调用客户端，只将正文交给章节解析器', async () => {
+    const preset = chapterPresets[0].models[0];
+    const translator = new OpenAiTranslator({
+      strategy: 'chapter',
+      preset,
+      key: 'test-key',
+    });
+    vi.mocked(client.createPiAiCompletion).mockResolvedValue({
+      text: '{"translations":[{"id":"p0000","text":"译文"}]}',
+      reasoning: 'internal',
+    });
+    await expect(
+      translator.translate({ lines: ['原文'] }, execution()),
+    ).resolves.toEqual(['译文']);
+    expect(client.createPiAiCompletion).toHaveBeenCalledExactlyOnceWith({
+      protocol: preset.protocol,
+      endpoint: preset.endpoint,
+      model: preset.model,
+      requestParams: preset.requestParams,
+      key: 'test-key',
+      signal: expect.any(AbortSignal),
+      messages: [
+        { role: 'system', content: expect.stringContaining(preset.rules) },
+        { role: 'user', content: expect.stringContaining('p0000#原文') },
+      ],
+    });
   });
 
   it('保留真实客户端集成：流式正文进入默认解析器，思考不污染译文', async () => {

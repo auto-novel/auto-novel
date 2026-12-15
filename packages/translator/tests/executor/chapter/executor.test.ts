@@ -2,14 +2,14 @@ import { afterEach, expect, it, vi } from 'vite-plus/test';
 import { createTranslator, type TranslationExecution } from '../../../src';
 import {
   translateChapter,
-  type HarnessInput,
-} from '../../../src/executor/chapter/harness';
-import { harnessPresets } from '../../../src/metadata';
+  type ChapterInput,
+} from '../../../src/executor/chapter/translate';
+import { chapterPresets } from '../../../src/metadata';
 import { translatorLoads } from '../../../src/executor';
 import { TranslationScheduler } from '../../../src/scheduler';
 import { deferred } from '../../helpers';
 
-vi.mock('../../../src/executor/chapter/harness', () => ({
+vi.mock('../../../src/executor/chapter/translate', () => ({
   translateChapter: vi.fn(),
 }));
 afterEach(() => vi.resetAllMocks());
@@ -18,7 +18,7 @@ const create = (requestConcurrency = 1) =>
   createTranslator({
     kind: 'openai',
     strategy: 'chapter',
-    preset: harnessPresets[0].models[0],
+    preset: chapterPresets[0].models[0],
     key: 'key',
     requestConcurrency,
   });
@@ -46,7 +46,7 @@ it('factory creates a trusted, load-aware translator and validates concurrency',
 it('maps batches into range updates and progress without mutating the source', async () => {
   const source = Object.freeze(['source', '', 'next']);
   const callbacks = execution();
-  let input!: HarnessInput;
+  let input!: ChapterInput;
   vi.mocked(translateChapter).mockImplementationOnce(async (options) => {
     input = options;
     expect(options.source).toEqual(source);
@@ -101,7 +101,7 @@ it('enforces shared direct-call concurrency, removes cancelled queued work and h
   const translator = await create(2);
   const load = translatorLoads.get(translator)!;
   const gates = Array.from({ length: 4 }, () => deferred<string[]>());
-  const inputs: HarnessInput[] = [];
+  const inputs: ChapterInput[] = [];
   vi.mocked(translateChapter).mockImplementation((input) => {
     const index = inputs.push(input) - 1;
     return gates[index].promise;

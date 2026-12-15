@@ -13,11 +13,13 @@ export interface TranslationHistory {
   readonly glossary: Glossary;
 }
 
+export interface PromptMessage {
+  role: 'system' | 'user' | 'assistant';
+  content: string;
+}
+
 export interface PromptBuilder {
-  build: (
-    lines: readonly string[],
-    context?: PromptContext,
-  ) => Array<{ role: 'system' | 'user' | 'assistant'; content: string }>;
+  build: (lines: readonly string[], context?: PromptContext) => PromptMessage[];
   parseAnswer: (answer: string, originalLines: readonly string[]) => string[];
 }
 

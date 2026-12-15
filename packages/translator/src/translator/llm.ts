@@ -18,15 +18,13 @@ import { TranslationRejected } from '@/errors';
 import { createOpenAiPromptBuilder } from './llm-prompt';
 import { createTranslationCacheKey } from '@/executor/segment/cache';
 import { SegmentExecutor } from '@/executor/segment/executor';
-import {
-  ChapterExecutor,
-  type ChapterExecutorOptions,
-} from '@/executor/chapter/executor';
+import { ChapterExecutor } from '@/executor/chapter/executor';
+import type { ChapterPreset } from './llm-chapter-presets';
 
 import {
   resolveOpenAiProfile,
   type OpenAiProfileSelection,
-} from './llm-profiles';
+} from './llm-segment-profiles';
 
 export type OpenAiSegmentConfig = SegmentExecutorOptions & {
   strategy?: 'segment';
@@ -39,12 +37,42 @@ export type OpenAiSegmentConfig = SegmentExecutorOptions & {
   log?: Logger;
 };
 
-export type OpenAiTranslatorConfig =
-  | OpenAiSegmentConfig
-  | (ChapterExecutorOptions & {
-      strategy: 'chapter';
-      cache?: TranslationCache;
-    });
+type OpenAiChapterConfig = {
+  strategy: 'chapter';
+  preset: ChapterPreset;
+  key: string;
+  requestConcurrency?: number;
+  log?: Logger;
+  cache?: TranslationCache;
+};
+
+export type OpenAiTranslatorConfig = OpenAiSegmentConfig | OpenAiChapterConfig;
+
+function createChapterExecutor({
+  preset,
+  key,
+  requestConcurrency,
+  log,
+}: OpenAiChapterConfig) {
+  return new ChapterExecutor({
+    requestConcurrency,
+    log,
+    rules: preset.rules,
+    outputFormat: preset.outputFormat,
+    async complete(messages, signal) {
+      const { text } = await createPiAiCompletion({
+        protocol: preset.protocol,
+        endpoint: preset.endpoint,
+        model: preset.model,
+        requestParams: preset.requestParams,
+        key,
+        messages,
+        signal,
+      });
+      return text;
+    },
+  });
+}
 
 export class OpenAiTranslator implements Translator {
   readonly trusted = true;
@@ -53,7 +81,7 @@ export class OpenAiTranslator implements Translator {
   constructor(config: OpenAiTranslatorConfig) {
     const executor =
       config.strategy === 'chapter'
-        ? new ChapterExecutor(config)
+        ? createChapterExecutor(config)
         : new SegmentExecutor(
             new OpenAiSegmentBackend(config, this.trusted),
             config,

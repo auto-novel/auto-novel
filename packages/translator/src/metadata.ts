@@ -2,21 +2,21 @@
 export {
   openAiProfiles,
   parseOpenAiProfileSelection,
-} from './translator/llm-profiles';
+} from './translator/llm-segment-profiles';
 export type {
   openAiProfileId,
   OpenAiProfileSelection,
   ProfileValues,
-} from './translator/llm-profiles';
+} from './translator/llm-segment-profiles';
 export { allowModels } from './translator/sakura-prompt';
 export {
-  harnessPresets,
-  findHarnessPresetGroup,
-  getHarnessModelPreset,
-} from './executor/chapter/presets';
+  chapterPresets,
+  findChapterPresetGroup,
+  getChapterModelPreset,
+} from './translator/llm-chapter-presets';
+export type { ChapterOutputFormat } from './executor/chapter/output';
 export type {
-  HarnessOutputFormat,
-  HarnessPreset,
-  HarnessPresetGroup,
-  HarnessPresetId,
-} from './executor/chapter/presets';
+  ChapterPreset,
+  ChapterPresetGroup,
+  ChapterPresetId,
+} from './translator/llm-chapter-presets';

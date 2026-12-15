@@ -5,34 +5,40 @@
  * （p0000、p0001…）。模型每次只翻译当前批次，但仍能看到整章原文、
  * 术语表和已经翻好的部分，从而保持称谓、语气和上下文一致。
  */
-import type { Glossary, Logger } from '@/types';
+import type { Glossary, Logger, PromptMessage } from '@/types';
 import { isContentRejection, TranslationRejected } from '@/errors';
 import { mergeTranslatedLines, splitPassthroughLines } from '@/lines';
-import { createPiAiCompletion } from '@/translator/llm-client';
-import type { HarnessPreset } from './presets';
 import {
   outputInstructions,
   parseBatchOutput,
-  type HarnessParagraph,
+  type ChapterOutputFormat,
+  type Paragraph,
 } from './output';
 
 /** 一批原文在整章中的位置；index 为从 0 开始的批序号。 */
-export interface HarnessBatch {
+export interface ChapterBatch {
   index: number;
   start: number;
   end: number;
 }
 
-export interface HarnessInput {
+export interface ChapterOptions {
+  rules: string;
+  outputFormat: ChapterOutputFormat;
+  complete: (
+    messages: PromptMessage[],
+    signal?: AbortSignal,
+  ) => Promise<string>;
+}
+
+export interface ChapterInput extends ChapterOptions {
   source: string[];
   glossary: Glossary;
-  preset: HarnessPreset;
-  apiKey: string;
   signal?: AbortSignal;
   onLog?: Logger;
-  onBatchStart?: (batch: HarnessBatch) => void;
+  onBatchStart?: (batch: ChapterBatch) => void;
   /** 完成事件携带与 source[start, end) 逐段对齐的译文。 */
-  onBatchComplete?: (batch: HarnessBatch, translatedLines: string[]) => void;
+  onBatchComplete?: (batch: ChapterBatch, translatedLines: string[]) => void;
 }
 
 /**
@@ -63,8 +69,8 @@ function waitForRetry(attempt: number, signal?: AbortSignal) {
 /** 按原文行号编号，至少四位；空行和图片行保留原位置。 */
 const paragraphId = (index: number) => `p${String(index).padStart(4, '0')}`;
 
-const planBatches = (total: number): HarnessBatch[] => {
-  const batches: HarnessBatch[] = [];
+const planBatches = (total: number): ChapterBatch[] => {
+  const batches: ChapterBatch[] = [];
   for (
     let start = 0, index = 0;
     start < total;
@@ -89,19 +95,20 @@ const toParagraphs = (lines: string[], start = 0) => {
   return { indexes, paragraphs };
 };
 
-const numberedLines = (paragraphs: HarnessParagraph[]) =>
+const numberedLines = (paragraphs: Paragraph[]) =>
   paragraphs.map(({ id, text }) => `${id}#${text}`).join('\n');
 
 export async function translateChapter({
   source,
   glossary,
-  preset,
-  apiKey,
+  rules,
+  outputFormat,
+  complete,
   signal,
   onLog,
   onBatchStart,
   onBatchComplete,
-}: HarnessInput): Promise<string[]> {
+}: ChapterInput): Promise<string[]> {
   const translated: string[] = [];
   // 每次请求都会重复带上整章原文和术语表：模型看到当前批次之外的内容后，
   // 更容易保持人物称谓、语气和专有名词的一致。这部分只作为输入，不产生译文输出。
@@ -115,7 +122,7 @@ export async function translateChapter({
   const batches = planBatches(source.length);
 
   const translateBatch = async (
-    batch: HarnessBatch,
+    batch: ChapterBatch,
     previous: string[],
   ): Promise<string[]> => {
     const lines = source.slice(batch.start, batch.end);
@@ -130,17 +137,12 @@ export async function translateChapter({
       // 「整章原文 → 已译内容 → 当前批次」摆放，最后明确要求返回本批译文。
       // 把 current_batch 放在最后，模型更容易把注意力落在真正要翻译的段落上。
       try {
-        const response = await createPiAiCompletion({
-          protocol: preset.protocol,
-          endpoint: preset.endpoint,
-          model: preset.model,
-          key: apiKey,
-          signal,
-          messages: [
+        const response = await complete(
+          [
             {
               role: 'system',
-              content: `${preset.rules}\n全章原文和已译部分供理解上下文，只翻译 current_batch。
-${outputInstructions[preset.outputFormat]}
+              content: `${rules}\n全章原文和已译部分供理解上下文，只翻译 current_batch。
+${outputInstructions[outputFormat]}
 每段对应一行非空译文，不要合并或拆分段落。`,
             },
             {
@@ -156,12 +158,12 @@ ${outputInstructions[preset.outputFormat]}
                 .join('\n\n'),
             },
           ],
-          requestParams: preset.requestParams,
-        });
+          signal,
+        );
         signal?.throwIfAborted();
         const translations = parseBatchOutput(
-          response.text,
-          preset.outputFormat,
+          response,
+          outputFormat,
           paragraphs,
         );
         return mergeTranslatedLines(lines, indexes, translations);

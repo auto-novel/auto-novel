@@ -4,7 +4,7 @@ import {
   DEFAULT_FIELD_VALUE,
   resolveOpenAiProfile,
   openAiProfiles,
-} from '../../src/translator/llm-profiles';
+} from '../../src/translator/llm-segment-profiles';
 
 describe('模型配置预设', () => {
   it.each(openAiProfiles)('$id 选择服务端默认值时不发送参数', ({ id }) => {

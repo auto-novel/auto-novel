@@ -1,13 +1,13 @@
 import { describe, expect, it } from 'vite-plus/test';
 
 import { toTranslatorConfig } from '../src/model/Translator';
-import { harnessPresets } from '@auto-novel/translator/metadata';
+import { chapterPresets } from '@auto-novel/translator/metadata';
 
 describe('workspace translator config', () => {
-  it('resolves a Harness preset through the same translator config factory', () => {
+  it('resolves a chapter preset through the same translator config factory', () => {
     expect(
       toTranslatorConfig('gpt', {
-        id: 'harness',
+        id: 'chapter',
         endpoint: 'https://ignored.example.com',
         key: 'secret',
         model: 'deepseek-v4-flash',
@@ -17,7 +17,7 @@ describe('workspace translator config', () => {
     ).toEqual({
       kind: 'openai',
       strategy: 'chapter',
-      preset: harnessPresets[0].models[0],
+      preset: chapterPresets[0].models[0],
       key: 'secret',
       requestConcurrency: 2,
     });

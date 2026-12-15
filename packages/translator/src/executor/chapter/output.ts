@@ -1,7 +1,8 @@
 import { TranslationRejected } from '@/errors';
-import type { HarnessOutputFormat } from './presets';
 
-export interface HarnessParagraph {
+export type ChapterOutputFormat = 'json' | 'paragraph-id' | 'lines';
+
+export interface Paragraph {
   id: string;
   text: string;
 }
@@ -16,7 +17,7 @@ export interface HarnessParagraph {
  *
  * 三种格式解析后都会归一成 string[]
  */
-export const outputInstructions: Record<HarnessOutputFormat, string> = {
+export const outputInstructions: Record<ChapterOutputFormat, string> = {
   json: '按 current_batch 原顺序返回 JSON，例如 {"translations":[{"id":"p0000","text":"第一段译文"},{"id":"p0002","text":"第二段译文"}]}。逐段照抄对应 ID，编号可跳号，不要重新编号，text 仅含译文。',
   'paragraph-id':
     '按本批顺序逐行返回“段落ID#译文”，使用 current_batch 中的对应 ID，例如 p0000#第一段译文。不输出 JSON、Markdown 或任何解释。',
@@ -25,8 +26,8 @@ export const outputInstructions: Record<HarnessOutputFormat, string> = {
 
 export function parseBatchOutput(
   text: string,
-  format: HarnessOutputFormat,
-  paragraphs: HarnessParagraph[],
+  format: ChapterOutputFormat,
+  paragraphs: Paragraph[],
 ): string[] {
   const paragraphIds = paragraphs.map(({ id }) => id);
   const sourceLines = paragraphs.map(({ text: source }) => source);
