@@ -1,8 +1,9 @@
-import type {
-  TranslationExecution,
-  TranslationText,
-  TranslationUpdate,
-} from '@/types';
+import type { TranslationExecution, TranslationText } from '@/types';
+
+export interface ExecutionContext extends Required<TranslationExecution> {
+  abort(reason: unknown): void;
+  observe(callback: () => void): void;
+}
 
 /** 内置翻译器的请求负载；translate 必须在首次 await/外部回调前同步登记工作量。 */
 export interface TranslatorLoad {
@@ -147,10 +148,7 @@ export abstract class Executor implements TranslatorLoad {
   /** 同步调用 execute 登记工作量，取消只中断调用方等待。 */
   protected async run<T>(
     execution: TranslationExecution,
-    execute: (
-      controller: AbortController,
-      update: (event: TranslationUpdate) => void,
-    ) => Promise<T>,
+    execute: (context: ExecutionContext) => Promise<T>,
   ): Promise<T> {
     execution.signal.throwIfAborted();
     const controller = new AbortController();
@@ -163,20 +161,36 @@ export abstract class Executor implements TranslatorLoad {
       signal.addEventListener('abort', stopWaiting, { once: true });
     });
     void cancelled.catch(() => {});
-    const update = (event: TranslationUpdate) => {
-      if (signal.aborted) return;
+    let active = true;
+    const observe = (callback: () => void) => {
+      if (!active || signal.aborted) return;
       try {
-        execution.onUpdate?.(event);
+        callback();
       } catch {
-        // 增量预览只是观察，不影响请求、缓存和最终结算。
+        // 观察者异常不影响请求、缓存和最终结算。
       }
     };
+    const context: ExecutionContext = {
+      signal,
+      abort: (reason) => controller.abort(reason),
+      observe,
+      onProgress: (percent) => observe(() => execution.onProgress(percent)),
+      onUpdate: (event) =>
+        observe(() => {
+          execution.onUpdate?.(
+            event.status === 'completed'
+              ? { ...event, lines: [...event.lines] }
+              : event,
+          );
+        }),
+    };
     try {
-      return await Promise.race([execute(controller, update), cancelled]);
+      return await Promise.race([execute(context), cancelled]);
     } catch (error) {
       controller.abort(error);
       throw error;
     } finally {
+      active = false;
       execution.signal.removeEventListener('abort', abort);
       signal.removeEventListener('abort', stopWaiting);
     }

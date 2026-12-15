@@ -2,6 +2,7 @@ import ky from 'ky';
 import { describe, expect, it, vi } from 'vite-plus/test';
 
 import { createGlossaryCodec } from '../../src/translator/youdao-glossary';
+import { TranslationUnavailable } from '../../src/errors';
 import { YoudaoTranslator } from '../../src/translator/youdao';
 
 const api = vi.hoisted(() => ({ webtranslate: vi.fn() }));
@@ -38,16 +39,28 @@ describe('createGlossaryCodec', () => {
 });
 
 describe('YoudaoTranslator 术语表集成', () => {
+  it.each([50, 60, 99])('有道错误码 %i 直接报告服务不可用', async (code) => {
+    api.webtranslate.mockReset().mockResolvedValue({ json: { code } });
+    const translator = new YoudaoTranslator({ client: ky });
+    await expect(
+      translator.translate(
+        { lines: ['原文'] },
+        { signal: new AbortController().signal, onProgress: vi.fn() },
+      ),
+    ).rejects.toBeInstanceOf(TranslationUnavailable);
+    expect(api.webtranslate).toHaveBeenCalledTimes(1);
+  });
+
   it('有道整任务过滤空行图片并还原术语，语言修复成功后不额外请求', async () => {
     api.webtranslate.mockReset();
     api.webtranslate
-      .mockResolvedValueOnce(JSON.stringify({ code: 40 }))
-      .mockImplementationOnce(async (text: string) =>
-        JSON.stringify({
+      .mockResolvedValueOnce({ json: { code: 40 } })
+      .mockImplementationOnce(async (text: string) => ({
+        json: {
           code: 0,
           translateResult: text.split('\n').map((tgt) => [{ tgt }]),
-        }),
-      );
+        },
+      }));
     const translator = new YoudaoTranslator({ client: ky });
     const onProgress = vi.fn();
     await expect(

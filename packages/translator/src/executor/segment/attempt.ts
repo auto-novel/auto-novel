@@ -5,6 +5,11 @@ import type { SegmentTranslateRequest, SegmentBackend } from './types';
 /** 每个分段的最大尝试次数。 */
 export const TRANSLATION_RETRIES = 3;
 
+export type RunRequest = (
+  invoke: () => Promise<readonly string[]>,
+  phase: 'translate' | 'fallback',
+) => Promise<readonly string[]>;
+
 /**
  * 单次请求 → 结构校验 → 重试。
  * 只有内容形状问题（行数/退化）反复出现时才调用 `fallback`；
@@ -13,6 +18,7 @@ export const TRANSLATION_RETRIES = 3;
 export async function attemptTranslation(
   backend: SegmentBackend,
   request: Omit<SegmentTranslateRequest, 'attempt'>,
+  runRequest: RunRequest = (invoke) => invoke(),
 ): Promise<readonly string[]> {
   const log = backend.log ?? (() => {});
   let contentFailures = 0;
@@ -22,7 +28,10 @@ export async function attemptTranslation(
     request.signal?.throwIfAborted();
     let translated: readonly string[];
     try {
-      translated = await backend.translate({ ...request, attempt });
+      translated = await runRequest(
+        () => backend.translate({ ...request, attempt }),
+        'translate',
+      );
     } catch (error) {
       // 非软失败（取消、鉴权、参数错误等）不重试，直接交给调用方。
       if (!(error instanceof TranslationRejected)) throw error;
@@ -47,7 +56,10 @@ export async function attemptTranslation(
 
   if (contentFailures === TRANSLATION_RETRIES && backend.fallback) {
     log('改用降级策略');
-    const translated = await backend.fallback({ ...request, attempt: 0 });
+    const translated = await runRequest(
+      () => backend.fallback!({ ...request, attempt: 0 }),
+      'fallback',
+    );
     validateTranslationLines(request.lines, translated);
     return translated;
   }

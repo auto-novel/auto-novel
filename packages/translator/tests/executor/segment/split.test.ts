@@ -57,11 +57,13 @@ describe('assembleSegments', () => {
   it('分段独立筛选术语、携带前文，没有历史时不提供复用译文', () => {
     expect(assembleSegments(lines, ranges, glossary)).toEqual([
       {
+        range: ranges[0],
         lines: ['cat', 'dog'],
         context: { glossary: { cat: '猫', dog: '狗' }, previousSource: '' },
         reusableLines: undefined,
       },
       {
+        range: ranges[1],
         lines: ['bird'],
         context: { glossary: { bird: '鸟' }, previousSource: 'cat\ndog' },
         reusableLines: undefined,

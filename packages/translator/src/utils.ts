@@ -31,79 +31,11 @@ export function getPreviousSource(
   return source;
 }
 
-export const RegexUtil = (() => {
-  const englishChars = /[a-z]|[A-Z]/;
-  const hasEnglishChars = (str: string) => englishChars.test(str);
-
-  const hanzi = /[\u4E00-\u9FAF]/;
-  const hasHanzi = (str: string) => hanzi.test(str);
-
-  const kanaChars = /[\u3041-\u3096]|[\u30A1-\u30FA]/;
-  const hasKanaChars = (str: string) => kanaChars.test(str);
-
-  // U+1100–U+11FF: Hangul Jamo
-  // U+3130–U+318F: Hangul Compatibility Jamo
-  // U+A960–U+A97F: Hangul Jamo Extended-A
-  // U+D7B0–U+D7FF: Hangul Jamo Extended-B
-  const hangulJamo =
-    /[\u1100-\u11FF]|[\u3130-\u318F]|[\uA960-\uA97F]|[\uD7B0-\uD7FF]/;
-
-  // U+3200–U+321E: Parenthesised Hangul
-  // U+3260–U+327E: Circled Hangul
-  const hangulEnclosed = /[\u3200-\u321E]|[\u3260-\u327E]/;
-
-  // U+FFA0–U+FFDC: Half-width Hangul
-  const hangulHalfWidth = /[\uFFA0-\uFFDC]/;
-
-  // U+AC00–U+D7A3: Hangul Syllables
-  const hangulSyllables = /[\uAC00-\uD7AF]/;
-
-  // https://en.wikipedia.org/wiki/Hangul#Unicode
-  const hasHangulChars = (str: string) =>
-    hangulSyllables.test(str) ||
-    hangulJamo.test(str) ||
-    hangulEnclosed.test(str) ||
-    hangulHalfWidth.test(str);
-
-  return { hasEnglishChars, hasHanzi, hasKanaChars, hasHangulChars };
-})();
-
-export const safeJson = <T extends object>(text: string) => {
-  try {
-    return JSON.parse(text) as T;
-  } catch {
-    return undefined;
-  }
-};
-
 /** 取消不是失败，重试逻辑一律直接放行。 */
-export const isAbortError = (error: unknown): boolean =>
+export const isAbortError = (
+  error: unknown,
+): error is Error & { name: 'AbortError' } =>
   error instanceof Error && error.name === 'AbortError';
-
-/**
- * 合并多个取消信号；任一来源取消即取消。
- * 优先用原生 `AbortSignal.any`，缺失时退化为手动转发。
- */
-export function anySignal(
-  signals: ReadonlyArray<AbortSignal | undefined>,
-): AbortSignal | undefined {
-  const list = signals.filter((signal): signal is AbortSignal => !!signal);
-  if (list.length === 0) return undefined;
-  if (list.length === 1) return list[0];
-  if (typeof AbortSignal.any === 'function') return AbortSignal.any(list);
-
-  const controller = new AbortController();
-  for (const signal of list) {
-    if (signal.aborted) {
-      controller.abort(signal.reason);
-      break;
-    }
-    signal.addEventListener('abort', () => controller.abort(signal.reason), {
-      once: true,
-    });
-  }
-  return controller.signal;
-}
 
 export function randomUUID(): string {
   if (

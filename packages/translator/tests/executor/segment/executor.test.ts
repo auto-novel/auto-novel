@@ -72,6 +72,7 @@ describe('整任务分段执行器', () => {
       ).resolves.toEqual(['历史', '  「缓存」', '', '<图片>url', '译文']);
       expect(backend.translate).toHaveBeenCalledOnce();
       expect(cache.get).toHaveBeenCalledTimes(2);
+      expect(cache.set).toHaveBeenCalledOnce();
       expect(cache.set).toHaveBeenCalledWith('丙', ['译文']);
       expect(run.onProgress.mock.calls.flat()).toEqual([
         0, 20, 40, 60, 80, 100,
@@ -207,6 +208,7 @@ describe('整任务分段执行器', () => {
         expect(cache.set).toHaveBeenCalledWith('甲', ['译文']),
       );
       expect(settled).toBe(false);
+      expect(executor.pending).toBe(0);
       expect(run.onUpdate).toHaveBeenCalledExactlyOnceWith({
         status: 'completed',
         start: 0,

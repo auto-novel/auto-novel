@@ -5,6 +5,7 @@ import type {
   Translator,
 } from '@/types';
 import { translatorLoads, type TranslatorLoad } from '@/executor';
+import { isAbortError } from '@/utils';
 
 interface Registration {
   translator: Translator;
@@ -70,12 +71,6 @@ export class TranslationScheduler {
   /** 返回幂等注销函数；默认让已领取任务完成，abort: true 则立即取消它们，不自动重派。 */
   register(translator: Translator): (options?: { abort?: boolean }) => void {
     const load = translatorLoads.get(translator);
-    const concurrency = load?.concurrency ?? 1;
-    if (!Number.isSafeInteger(concurrency) || concurrency < 1) {
-      throw new RangeError(
-        'Request concurrency must be a positive safe integer',
-      );
-    }
     if (
       [...this.registrations].some((item) => item.translator === translator)
     ) {
@@ -133,65 +128,72 @@ export class TranslationScheduler {
    * submit 仍允许显式超预算排队；异步取原文应先 reserveInput。
    */
   private hasCapacity(trustedOnly: boolean): boolean {
-    const registrations = [...this.registrations];
-    const reservations = [...this.reservations];
-    // 两类输入分别限额；无处执行的受限输入不能饿死普通翻译器。
-    const buffered =
-      [...this.tasks].filter(
-        ({ input }) => (input.trustedOnly === true) === trustedOnly,
-      ).length +
-      reservations.filter((item) => item.trustedOnly === trustedOnly).length;
-    const capacity = registrations.reduce(
-      (count, item) =>
-        count +
-        (!trustedOnly || item.translator.trusted
-          ? (item.load?.concurrency ?? 1)
-          : 0),
-      0,
-    );
-    if (buffered >= Math.max(MAX_BUFFERED_INPUTS, capacity)) {
-      return false;
+    let concurrency = 0;
+    for (const { translator, load } of this.registrations) {
+      if (!trustedOnly || translator.trusted)
+        concurrency += load?.concurrency ?? 1;
     }
-    const available = new Map(
-      registrations.map((item) => [
-        item,
-        Math.max(0, this.target(item) - this.pending(item)),
-      ]),
+    if (!concurrency) return false;
+    const limit = Math.max(MAX_BUFFERED_INPUTS, concurrency);
+    if (this.countBufferedInputs(trustedOnly) >= limit) return false;
+
+    return this.calculateAvailableCapacity().some(
+      ({ trusted, remaining }) => remaining > 0 && (!trustedOnly || trusted),
     );
-    const waiting = [
-      ...this.queue.map(({ input }) => ({
-        trustedOnly: input.trustedOnly === true,
-        input,
-      })),
-      ...reservations.map(({ trustedOnly }) => ({
-        trustedOnly,
-        input: undefined,
-      })),
-    ];
-    // 先为受限输入保留可信容量；普通输入优先消耗非可信容量。
-    waiting.sort((a, b) => Number(b.trustedOnly) - Number(a.trustedOnly));
-    for (const { trustedOnly: restricted, input } of waiting) {
-      let selected: Registration | undefined;
-      let remaining = 0;
-      for (const [item, count] of available) {
-        if (count <= 0 || (restricted && !item.translator.trusted)) continue;
+  }
+
+  /** 两类输入分别限额；无处执行的受限输入不能饿死普通翻译器。 */
+  private countBufferedInputs(trustedOnly: boolean): number {
+    let count = 0;
+    for (const { input } of this.tasks) {
+      if ((input.trustedOnly ?? false) === trustedOnly) count++;
+    }
+    for (const reservation of this.reservations) {
+      if (reservation.trustedOnly === trustedOnly) count++;
+    }
+    return count;
+  }
+
+  /** 在负载快照上模拟分配，不改变实际领取顺序。 */
+  private calculateAvailableCapacity() {
+    const available = Array.from(this.registrations, (item) => ({
+      trusted: item.translator.trusted,
+      load: item.load,
+      remaining: Math.max(0, this.target(item) - this.pending(item)),
+    }));
+    const consume = (restricted: boolean, input?: TranslationTask) => {
+      let selected: (typeof available)[number] | undefined;
+      for (const slot of available) {
+        if (!slot.remaining || (restricted && !slot.trusted)) continue;
+        // 普通输入优先消耗非可信容量，同类选余额最大者，平局保留注册顺序。
         if (
           !selected ||
-          (selected.translator.trusted && !item.translator.trusted) ||
-          (selected.translator.trusted === item.translator.trusted &&
-            count > remaining)
+          (selected.trusted && !slot.trusted) ||
+          (selected.trusted === slot.trusted &&
+            slot.remaining > selected.remaining)
         ) {
-          selected = item;
-          remaining = count;
+          selected = slot;
         }
       }
-      if (!selected) continue;
+      if (!selected) return;
       const estimate = input ? (selected.load?.estimate(input) ?? 1) : 1;
-      available.set(selected, Math.max(0, remaining - Math.max(1, estimate)));
+      selected.remaining = Math.max(
+        0,
+        selected.remaining - Math.max(1, estimate),
+      );
+    };
+
+    // 先为受限输入保留可信容量；每类先扣排队任务，再按每份 1 扣除预留。
+    for (const restricted of [true, false]) {
+      for (const { input } of this.queue) {
+        if ((input.trustedOnly ?? false) === restricted)
+          consume(restricted, input);
+      }
+      for (const reservation of this.reservations) {
+        if (reservation.trustedOnly === restricted) consume(restricted);
+      }
     }
-    return [...available].some(
-      ([item, count]) => count > 0 && (!trustedOnly || item.translator.trusted),
-    );
+    return available;
   }
 
   /** 原子预留一份未知输入；准备中的原文也计入水位，不能只在 await 前查询需求。 */
@@ -383,12 +385,11 @@ export class TranslationScheduler {
     } catch (error) {
       // 主动取消已由 abort 监听器同步结算。翻译器自行中断属于失败，不能让上游当作取消重新排队。
       if (task.settled) return;
-      const failure =
-        error instanceof Error && error.name === 'AbortError'
-          ? Object.assign(new Error(error.message || '翻译器请求中断'), {
-              cause: error,
-            })
-          : error;
+      const failure = isAbortError(error)
+        ? Object.assign(new Error(error.message || '翻译器请求中断'), {
+            cause: error,
+          })
+        : error;
       this.settle(task, failure);
     } finally {
       // 即使取消实现不响应，也必须等真实调用完成后才释放槽。

@@ -145,7 +145,7 @@ export function mergeTranslatedLines(
   return result;
 }
 
-/** 输入须已通过结构校验，即译文与原文等行数。 */
+/** 校验历史或缓存译文的行数与结构，再恢复透传行和正文格式。 */
 export function postprocessTranslationLines(
   originalLines: readonly string[],
   translatedLines: readonly string[],

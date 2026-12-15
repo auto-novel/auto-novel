@@ -7,12 +7,19 @@ import type {
   SegmentTranslateRequest,
   SegmentExecutorOptions,
 } from '@/executor/segment/types';
-import { RegexUtil, safeJson } from '@/utils';
-
 import { TranslationUnavailable } from '@/errors';
-import { createYoudaoApi, type YoudaoTranslateResult } from './youdao-client';
+import { createYoudaoApi } from './youdao-client';
 import { createGlossaryCodec } from './youdao-glossary';
 import { SegmentExecutor } from '@/executor/segment/executor';
+
+function detectLanguage(text: string) {
+  const hangul =
+    /[\u1100-\u11FF\u3130-\u318F\u3200-\u321E\u3260-\u327E\uA960-\uA97F\uAC00-\uD7AF\uD7B0-\uD7FF\uFFA0-\uFFDC]/;
+  if (hangul.test(text)) return 'ko';
+  if (/[\u3041-\u3096\u30A1-\u30FA\u4E00-\u9FAF]/.test(text)) return 'ja';
+  if (/[a-zA-Z]/.test(text)) return 'en';
+  return 'auto';
+}
 
 export type YoudaoTranslatorConfig = SegmentExecutorOptions & {
   client: KyInstance;
@@ -59,29 +66,11 @@ export class YoudaoTranslator implements Translator {
   }: SegmentTranslateRequest): Promise<string[]> {
     // 有道不支持提示词术语表，先用占位符替换，译完再还原。
     const codec = createGlossaryCodec(context?.glossary ?? {});
-    const encoded = codec.encode(lines);
-    let from = 'auto';
-    const text = encoded.join('\n');
-
-    if (RegexUtil.hasHangulChars(text)) {
-      from = 'ko';
-    } else if (RegexUtil.hasKanaChars(text) || RegexUtil.hasHanzi(text)) {
-      from = 'ja';
-    } else if (RegexUtil.hasEnglishChars(text)) {
-      from = 'en';
-    }
-
-    const translateWorker = async (input: string[], lang: string) => {
-      const raw = await this.api.webtranslate(input.join('\n'), lang, {
-        signal,
-      });
-      const json = safeJson<YoudaoTranslateResult>(raw);
-      return { raw, json };
-    };
-
-    let { raw: decoded, json: decodedJson } = await translateWorker(
-      encoded,
-      from,
+    const text = codec.encode(lines).join('\n');
+    const translate = (lang: string) =>
+      this.api.webtranslate(text, lang, { signal });
+    let { raw: decoded, json: decodedJson } = await translate(
+      detectLanguage(text),
     );
 
     if (decodedJson === undefined) {
@@ -104,7 +93,7 @@ export class YoudaoTranslator implements Translator {
         let repaired = false;
         for (const lang of langs) {
           signal?.throwIfAborted();
-          const result = await translateWorker(encoded, lang);
+          const result = await translate(lang);
           if (result.json?.code !== 0) continue;
           decoded = result.raw;
           decodedJson = result.json;
@@ -119,13 +108,15 @@ export class YoudaoTranslator implements Translator {
       }
       case 50:
         this.log('错误：无效的 key');
-        throw 'quit';
+        throw new TranslationUnavailable('有道翻译密钥无效');
       case 60:
         this.log('错误：无词典结果，仅在获取词典结果生效');
-        throw 'quit';
+        throw new TranslationUnavailable('有道未返回词典结果');
       default:
         this.log(`未知错误：${decoded}`);
-        throw 'quit';
+        throw new TranslationUnavailable(
+          `有道翻译未知错误：${decodedJson.code}`,
+        );
     }
 
     const result = decodedJson.translateResult?.map((it) =>

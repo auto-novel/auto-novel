@@ -1,6 +1,7 @@
 import type { Logger, PromptContext, TranslationCache } from '@/types';
 
 export interface Segment {
+  readonly range: LineRange;
   readonly lines: readonly string[];
   readonly context?: PromptContext;
   /** 原文、前文和术语表一致时的历史译文；使用前仍须校验输出结构。 */

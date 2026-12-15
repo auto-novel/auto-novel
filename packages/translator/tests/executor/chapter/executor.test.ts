@@ -76,6 +76,7 @@ it('maps batches into range updates and progress without mutating the source', a
   });
   input.onBatchComplete?.(batch, ['late']);
   expect(callbacks.onUpdate).toHaveBeenCalledOnce();
+  expect(callbacks.onProgress).toHaveBeenCalledTimes(3);
 });
 
 it('reports the failed batch range', async () => {

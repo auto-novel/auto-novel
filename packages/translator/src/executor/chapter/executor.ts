@@ -1,5 +1,5 @@
 import type { Logger, TranslationExecution, TranslationText } from '@/types';
-import { Executor } from '../base';
+import { Executor, type ExecutionContext } from '../base';
 import {
   translateChapter,
   type ChapterBatch,
@@ -23,16 +23,11 @@ export class ChapterExecutor extends Executor {
   }
 
   translate(text: TranslationText, execution: TranslationExecution) {
-    return this.run(execution, ({ signal }, update) => {
-      const work = this.track(signal);
+    return this.run(execution, (context) => {
+      const work = this.track(context.signal);
       return this.request(
-        () =>
-          this.translateBatches(text, {
-            ...execution,
-            signal,
-            onUpdate: update,
-          }),
-        signal,
+        () => this.translateBatches(text, context),
+        context.signal,
         work,
       ).finally(work.finish);
     });
@@ -40,23 +35,11 @@ export class ChapterExecutor extends Executor {
 
   private async translateBatches(
     text: TranslationText,
-    execution: TranslationExecution,
+    { signal, onProgress, onUpdate, observe }: ExecutionContext,
   ): Promise<readonly string[]> {
-    const { signal } = execution;
     let currentBatch: ChapterBatch | undefined;
-    let active = true;
-    const tracking = () => active && !signal.aborted;
-    const observe = (callback: () => void) => {
-      if (!tracking()) return;
-      try {
-        callback();
-      } catch {
-        /* 观察者异常不改变翻译或重试。 */
-      }
-    };
     try {
-      signal.throwIfAborted();
-      observe(() => execution.onProgress(0));
+      onProgress(0);
       signal.throwIfAborted();
       const lines = await translateChapter({
         source: [...text.lines],
@@ -67,44 +50,35 @@ export class ChapterExecutor extends Executor {
         signal,
         onLog: (...args) => observe(() => this.config.log?.(...args)),
         onBatchStart: (batch) => {
-          if (tracking()) currentBatch = batch;
+          currentBatch = batch;
         },
         onBatchComplete: (batch, translatedLines) => {
-          if (!tracking()) return;
           currentBatch = undefined;
-          observe(() =>
-            execution.onUpdate?.({
-              start: batch.start,
-              end: batch.end,
-              status: 'completed',
-              lines: [...translatedLines],
-            }),
-          );
-          if (batch.end < text.lines.length)
-            observe(() =>
-              execution.onProgress((batch.end / text.lines.length) * 100),
-            );
+          onUpdate({
+            start: batch.start,
+            end: batch.end,
+            status: 'completed',
+            lines: translatedLines,
+          });
+          if (batch.end < text.lines.length) {
+            onProgress((batch.end / text.lines.length) * 100);
+          }
         },
       });
       signal.throwIfAborted();
-      observe(() => execution.onProgress(100));
+      onProgress(100);
       signal.throwIfAborted();
       return lines;
     } catch (error) {
       if (!isAbortError(error) && currentBatch) {
-        const batch = currentBatch;
-        observe(() =>
-          execution.onUpdate?.({
-            start: batch.start,
-            end: batch.end,
-            status: 'failed',
-            error,
-          }),
-        );
+        onUpdate({
+          start: currentBatch.start,
+          end: currentBatch.end,
+          status: 'failed',
+          error,
+        });
       }
       throw error;
-    } finally {
-      active = false;
     }
   }
 }

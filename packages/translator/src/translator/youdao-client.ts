@@ -38,7 +38,7 @@ const decode = (src: string) => {
   return dec;
 };
 
-export type YoudaoTranslateResult = {
+type YoudaoTranslateResult = {
   code: number;
   translateResult?: {
     tgt: string;
@@ -81,7 +81,7 @@ export const createYoudaoApi = (client: KyInstance) => {
     query: string,
     from: string,
     options?: Options,
-  ): Promise<string> => {
+  ) => {
     const resp = await client
       .post('https://dict.youdao.com/webtranslate', {
         body: new URLSearchParams({
@@ -100,7 +100,12 @@ export const createYoudaoApi = (client: KyInstance) => {
         ...options,
       })
       .text();
-    return decode(resp);
+    const raw = decode(resp);
+    try {
+      return { raw, json: JSON.parse(raw) as YoudaoTranslateResult };
+    } catch {
+      return { raw, json: undefined };
+    }
   };
 
   return {

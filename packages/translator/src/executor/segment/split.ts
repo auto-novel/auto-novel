@@ -74,6 +74,7 @@ export function assembleSegments(
     }
 
     return {
+      range,
       lines: segLines,
       context: { glossary: segGlossary, previousSource },
       reusableLines,
