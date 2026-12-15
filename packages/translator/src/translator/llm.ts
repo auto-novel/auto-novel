@@ -5,20 +5,23 @@ import type {
   TranslationCache,
   Translator,
 } from '@/types';
-import { translatorLoads } from '@/scheduling';
+import { bindExecutor } from '@/executor';
 import type {
   SegmentTranslateRequest,
   SegmentBackend,
   SegmentExecutorOptions,
-} from '@/segment/types';
+} from '@/executor/segment/types';
 import { getPreviousSource, isAbortError, randomUUID } from '@/utils';
 
 import { createPiAiCompletion, type PiAiProtocol } from './llm-client';
 import { TranslationRejected } from '@/errors';
 import { createOpenAiPromptBuilder } from './llm-prompt';
-import { createTranslationCacheKey } from '@/segment/cache';
-import { SegmentExecutor } from '@/segment/executor';
-import { ChapterExecutor, type ChapterOptions } from './chapter-executor';
+import { createTranslationCacheKey } from '@/executor/segment/cache';
+import { SegmentExecutor } from '@/executor/segment/executor';
+import {
+  ChapterExecutor,
+  type ChapterExecutorOptions,
+} from '@/executor/chapter/executor';
 
 import {
   resolveOpenAiProfile,
@@ -38,24 +41,24 @@ export type OpenAiSegmentConfig = SegmentExecutorOptions & {
 
 export type OpenAiTranslatorConfig =
   | OpenAiSegmentConfig
-  | (ChapterOptions & { strategy: 'chapter'; cache?: TranslationCache });
+  | (ChapterExecutorOptions & {
+      strategy: 'chapter';
+      cache?: TranslationCache;
+    });
 
 export class OpenAiTranslator implements Translator {
   readonly trusted = true;
   readonly translate: Translator['translate'];
 
   constructor(config: OpenAiTranslatorConfig) {
-    if (config.strategy === 'chapter') {
-      const executor = new ChapterExecutor(config);
-      translatorLoads.set(this, executor);
-      this.translate = (text, execution) => executor.translate(text, execution);
-    } else {
-      const executor = new SegmentExecutor(config);
-      const backend = new OpenAiSegmentBackend(config, this.trusted);
-      translatorLoads.set(this, executor);
-      this.translate = (text, execution) =>
-        executor.translate(backend, text, execution);
-    }
+    const executor =
+      config.strategy === 'chapter'
+        ? new ChapterExecutor(config)
+        : new SegmentExecutor(
+            new OpenAiSegmentBackend(config, this.trusted),
+            config,
+          );
+    this.translate = bindExecutor(this, executor);
   }
 }
 

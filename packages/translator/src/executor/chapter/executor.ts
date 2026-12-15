@@ -1,10 +1,10 @@
 import type { Logger, TranslationExecution, TranslationText } from '@/types';
-import { ExecutionPool } from '@/execution-pool';
-import { translateChapter, type HarnessBatch } from './harness-chapter';
-import type { HarnessPreset } from './harness-presets';
+import { Executor } from '../base';
+import { translateChapter, type HarnessBatch } from './harness';
+import type { HarnessPreset } from './presets';
 import { isAbortError } from '@/utils';
 
-export interface ChapterOptions {
+export interface ChapterExecutorOptions {
   preset: HarnessPreset;
   key: string;
   requestConcurrency?: number;
@@ -12,8 +12,8 @@ export interface ChapterOptions {
 }
 
 /** 一章只登记一个工作单元，串行批次和降级请求共用该槽位。 */
-export class ChapterExecutor extends ExecutionPool {
-  constructor(private readonly config: ChapterOptions) {
+export class ChapterExecutor extends Executor {
+  constructor(private readonly config: ChapterExecutorOptions) {
     super(config.requestConcurrency);
   }
 

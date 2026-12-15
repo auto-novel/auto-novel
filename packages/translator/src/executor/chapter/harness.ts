@@ -5,16 +5,16 @@
  * （p0000、p0001…）。模型每次只翻译当前批次，但仍能看到整章原文、
  * 术语表和已经翻好的部分，从而保持称谓、语气和上下文一致。
  */
-import type { Glossary, Logger } from '../types';
+import type { Glossary, Logger } from '@/types';
 import { isContentRejection, TranslationRejected } from '@/errors';
 import { mergeTranslatedLines, splitPassthroughLines } from '@/lines';
-import { createPiAiCompletion } from './llm-client';
-import type { HarnessPreset } from './harness-presets';
+import { createPiAiCompletion } from '@/translator/llm-client';
+import type { HarnessPreset } from './presets';
 import {
   outputInstructions,
   parseBatchOutput,
   type HarnessParagraph,
-} from './harness-output';
+} from './output';
 
 /** 一批原文在整章中的位置；index 为从 0 开始的批序号。 */
 export interface HarnessBatch {

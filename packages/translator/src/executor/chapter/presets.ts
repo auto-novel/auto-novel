@@ -1,4 +1,4 @@
-import type { PiAiProtocol } from './llm-client';
+import type { PiAiProtocol } from '@/translator/llm-client';
 
 export type HarnessOutputFormat = 'json' | 'paragraph-id' | 'lines';
 

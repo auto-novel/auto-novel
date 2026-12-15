@@ -1,15 +1,15 @@
 import { afterEach, expect, it, vi } from 'vite-plus/test';
-import { createTranslator, type TranslationExecution } from '../src';
+import { createTranslator, type TranslationExecution } from '../../../src';
 import {
   translateChapter,
   type HarnessInput,
-} from '../src/translator/harness-chapter';
-import { harnessPresets } from '../src/metadata';
-import { translatorLoads } from '../src/scheduling';
-import { TranslationScheduler } from '../src/scheduler';
-import { deferred } from './helpers';
+} from '../../../src/executor/chapter/harness';
+import { harnessPresets } from '../../../src/metadata';
+import { translatorLoads } from '../../../src/executor';
+import { TranslationScheduler } from '../../../src/scheduler';
+import { deferred } from '../../helpers';
 
-vi.mock('../src/translator/harness-chapter', () => ({
+vi.mock('../../../src/executor/chapter/harness', () => ({
   translateChapter: vi.fn(),
 }));
 afterEach(() => vi.resetAllMocks());

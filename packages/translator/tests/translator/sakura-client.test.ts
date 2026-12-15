@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it, vi } from 'vite-plus/test';
 
-import { TRANSLATION_RETRIES } from '../../src/segment/attempt';
+import { TRANSLATION_RETRIES } from '../../src/executor/segment/attempt';
 import { createOpenAiApi } from '../../src/translator/sakura-client';
 import { SakuraTranslator } from '../../src/translator/sakura';
 

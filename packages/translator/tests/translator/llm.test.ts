@@ -8,7 +8,7 @@ import {
 } from 'vite-plus/test';
 
 import { TranslationRejected } from '../../src/errors';
-import { TRANSLATION_RETRIES } from '../../src/segment/attempt';
+import { TRANSLATION_RETRIES } from '../../src/executor/segment/attempt';
 import {
   OpenAiTranslator,
   OpenAiSegmentBackend,

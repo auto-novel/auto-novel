@@ -1,13 +1,13 @@
 import { afterEach, expect, it, vi } from 'vite-plus/test';
-import { TranslationRejected } from '../src/errors';
-import { translateChapter } from '../src/translator/harness-chapter';
-import { harnessPresets } from '../src/metadata';
+import { TranslationRejected } from '../../../src/errors';
+import { translateChapter } from '../../../src/executor/chapter/harness';
+import { harnessPresets } from '../../../src/metadata';
 import {
   createPiAiCompletion,
   PiAiRequestError,
-} from '../src/translator/llm-client';
+} from '../../../src/translator/llm-client';
 
-vi.mock(import('../src/translator/llm-client'), async (original) => ({
+vi.mock(import('../../../src/translator/llm-client'), async (original) => ({
   ...(await original()),
   createPiAiCompletion: vi.fn(),
 }));

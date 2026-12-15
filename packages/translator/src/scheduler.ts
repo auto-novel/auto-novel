@@ -4,7 +4,7 @@ import type {
   TranslationUpdate,
   Translator,
 } from '@/types';
-import { translatorLoads, type TranslatorLoad } from '@/scheduling';
+import { translatorLoads, type TranslatorLoad } from '@/executor';
 
 interface Registration {
   translator: Translator;

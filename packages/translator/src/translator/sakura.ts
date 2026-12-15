@@ -1,24 +1,17 @@
+import type { Logger, PromptContext, Translator, PromptBuilder } from '@/types';
+import { bindExecutor } from '@/executor';
 import type {
-  Logger,
-  PromptContext,
-  TranslationText,
-  TranslationExecution,
-  Translator,
-  PromptBuilder,
-} from '@/types';
-import { translatorLoads } from '@/scheduling';
-import type {
-  SegmentTranslateRequest,
   SegmentBackend,
+  SegmentTranslateRequest,
   SegmentExecutorOptions,
-} from '@/segment/types';
+} from '@/executor/segment/types';
 
 import { validateTranslationLines } from '@/lines';
 import { getPreviousSource, isAbortError } from '@/utils';
 import { TranslationRejected } from '@/errors';
-import { createTranslationCacheKey } from '@/segment/cache';
+import { createTranslationCacheKey } from '@/executor/segment/cache';
 import { createOpenAiApi } from './sakura-client';
-import { SegmentExecutor } from '@/segment/executor';
+import { SegmentExecutor } from '@/executor/segment/executor';
 import {
   allowModels,
   cleanSakuraOutput,
@@ -59,8 +52,7 @@ export class SakuraTranslator implements Translator {
   readonly trusted: boolean;
   readonly untrustedReason?: string;
   private readonly detectedModel?: SakuraModel;
-  private readonly executor: SegmentExecutor;
-  private readonly backend: SegmentBackend;
+  readonly translate: Translator['translate'];
 
   /** 探测结果只读公开；审批使用的模型及元数据在创建后不可变。 */
   get model(): SakuraModel | undefined {
@@ -68,20 +60,21 @@ export class SakuraTranslator implements Translator {
   }
 
   private constructor(config: ResolvedSakuraTranslatorConfig) {
-    this.executor = new SegmentExecutor(config);
-    translatorLoads.set(this, this.executor);
     this.detectedModel = config.model;
     this.api = config.api;
     this.version = config.version;
     this.prevSegLength = config.prevSegLength;
     this.promptBuilder = config.promptBuilder;
     this.log = config.log;
-    this.backend = {
+
+    const backend: SegmentBackend = {
       log: this.log,
       translate: (request) => this.translateSegment(request),
       fallback: (request) => this.fallback(request),
       getCacheKey: (input) => this.getCacheKey(input),
     };
+    this.translate = bindExecutor(this, new SegmentExecutor(backend, config));
+
     this.untrustedReason = this.modelRejection();
     this.trusted = this.untrustedReason === undefined;
     this.log(this.untrustedReason ?? `模型为${this.model?.id}，允许上传`);
@@ -132,10 +125,6 @@ export class SakuraTranslator implements Translator {
       this.trusted,
       this.contextFor(context),
     );
-  }
-
-  translate(text: TranslationText, execution: TranslationExecution) {
-    return this.executor.translate(this.backend, text, execution);
   }
 
   async translateSegment({

@@ -1,23 +1,18 @@
 import type { KyInstance } from 'ky';
 
+import type { Logger, Translator } from '@/types';
+import { bindExecutor } from '@/executor';
 import type {
-  Logger,
-  TranslationText,
-  TranslationExecution,
-  Translator,
-} from '@/types';
-import { translatorLoads } from '@/scheduling';
-import type {
-  SegmentTranslateRequest,
   SegmentBackend,
+  SegmentTranslateRequest,
   SegmentExecutorOptions,
-} from '@/segment/types';
+} from '@/executor/segment/types';
 import { RegexUtil, safeJson } from '@/utils';
 
 import { TranslationUnavailable } from '@/errors';
 import { createYoudaoApi, type YoudaoTranslateResult } from './youdao-client';
 import { createGlossaryCodec } from './youdao-glossary';
-import { SegmentExecutor } from '@/segment/executor';
+import { SegmentExecutor } from '@/executor/segment/executor';
 
 export type YoudaoTranslatorConfig = SegmentExecutorOptions & {
   client: KyInstance;
@@ -28,18 +23,17 @@ export class YoudaoTranslator implements Translator {
   readonly trusted = true;
   private api: ReturnType<typeof createYoudaoApi>;
   readonly log: Logger;
-  private readonly executor: SegmentExecutor;
-  private readonly backend: SegmentBackend;
+  readonly translate: Translator['translate'];
 
   constructor(config: YoudaoTranslatorConfig) {
-    this.executor = new SegmentExecutor(config);
-    translatorLoads.set(this, this.executor);
     this.api = createYoudaoApi(config.client);
     this.log = config.log ?? (() => {});
-    this.backend = {
+
+    const backend: SegmentBackend = {
       log: this.log,
       translate: (request) => this.translateSegment(request),
     };
+    this.translate = bindExecutor(this, new SegmentExecutor(backend, config));
   }
 
   async init() {
@@ -56,10 +50,6 @@ export class YoudaoTranslator implements Translator {
       this.log('无法获得Key，使用默认值');
     }
     return this;
-  }
-
-  translate(text: TranslationText, execution: TranslationExecution) {
-    return this.executor.translate(this.backend, text, execution);
   }
 
   async translateSegment({

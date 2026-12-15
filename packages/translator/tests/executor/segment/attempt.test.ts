@@ -3,9 +3,9 @@ import { describe, expect, it, vi } from 'vite-plus/test';
 import {
   attemptTranslation,
   TRANSLATION_RETRIES,
-} from '../../src/segment/attempt';
-import { TranslationRejected } from '../../src/errors';
-import type { SegmentTranslateRequest } from '../../src/segment/types';
+} from '../../../src/executor/segment/attempt';
+import { TranslationRejected } from '../../../src/errors';
+import type { SegmentTranslateRequest } from '../../../src/executor/segment/types';
 
 const request = { lines: ['甲', '乙'] };
 

@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it, vi } from 'vite-plus/test';
 import { TranslationScheduler, type SchedulerOptions } from '../src/scheduler';
-import { translatorLoads, type TranslatorLoad } from '../src/scheduling';
+import { translatorLoads, type TranslatorLoad } from '../src/executor';
 import type {
   TranslationExecution,
   TranslationUpdate,

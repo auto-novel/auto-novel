@@ -1,5 +1,5 @@
 import type { TranslationExecution, TranslationText } from '@/types';
-import { ExecutionPool } from '@/execution-pool';
+import { Executor } from '../base';
 import type { Segment, SegmentExecutorOptions, SegmentBackend } from './types';
 import { attemptTranslation } from './attempt';
 import {
@@ -11,10 +11,13 @@ import { assembleSegments, segmentLines } from './split';
 import { TranslationRejected } from '@/errors';
 
 /** 分段策略仅在请求期间持槽，缓存和重试间隙不占槽。 */
-export class SegmentExecutor extends ExecutionPool {
+export class SegmentExecutor extends Executor {
   private readonly segmentLength: number;
 
-  constructor(private readonly options: SegmentExecutorOptions = {}) {
+  constructor(
+    private readonly backend: SegmentBackend,
+    private readonly options: SegmentExecutorOptions = {},
+  ) {
     super(options.requestConcurrency);
     this.segmentLength = options.segmentLength ?? 1500;
     if (!Number.isSafeInteger(this.segmentLength) || this.segmentLength < 1) {
@@ -27,10 +30,10 @@ export class SegmentExecutor extends ExecutionPool {
   }
 
   translate(
-    backend: SegmentBackend,
     text: TranslationText,
     execution: TranslationExecution,
   ): Promise<readonly string[]> {
+    const { backend } = this;
     return this.run(execution, (controller, update) => {
       const { signal } = controller;
       const ranges = segmentLines(text.lines, this.segmentLength, 30);

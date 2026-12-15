@@ -1,5 +1,5 @@
 import { TranslationRejected } from '@/errors';
-import type { HarnessOutputFormat } from './harness-presets';
+import type { HarnessOutputFormat } from './presets';
 
 export interface HarnessParagraph {
   id: string;

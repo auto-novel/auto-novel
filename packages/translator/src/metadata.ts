@@ -13,10 +13,10 @@ export {
   harnessPresets,
   findHarnessPresetGroup,
   getHarnessModelPreset,
-} from './translator/harness-presets';
+} from './executor/chapter/presets';
 export type {
   HarnessOutputFormat,
   HarnessPreset,
   HarnessPresetGroup,
   HarnessPresetId,
-} from './translator/harness-presets';
+} from './executor/chapter/presets';

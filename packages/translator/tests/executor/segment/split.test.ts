@@ -1,6 +1,9 @@
 import { describe, expect, it } from 'vite-plus/test';
-import { assembleSegments, segmentLines } from '../../src/segment/split';
-import type { TranslationHistory } from '../../src/types';
+import {
+  assembleSegments,
+  segmentLines,
+} from '../../../src/executor/segment/split';
+import type { TranslationHistory } from '../../../src/types';
 
 describe('segmentLines', () => {
   it('空输入无分段，默认合并全部行', () => {

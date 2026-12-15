@@ -2,8 +2,18 @@ import type {
   TranslationExecution,
   TranslationText,
   TranslationUpdate,
-} from './types';
-import type { TranslatorLoad } from './scheduling';
+} from '@/types';
+
+/** 内置翻译器的请求负载；translate 必须在首次 await/外部回调前同步登记工作量。 */
+export interface TranslatorLoad {
+  /** 执行器强制执行的请求并发上限。 */
+  readonly concurrency: number;
+  /** 已接收但尚未完成的请求等价工作量，包含在途请求。 */
+  readonly pending: number;
+  /** 同步、无副作用的正整数估算。 */
+  estimate(text: TranslationText): number;
+  subscribe(listener: () => void): () => void;
+}
 
 interface Work {
   inFlight: boolean;
@@ -11,7 +21,7 @@ interface Work {
 }
 
 /** 每实例一组槽位。取消立即结束等待，但在途工作直到实际结束才释放槽位和负载。 */
-export abstract class ExecutionPool implements TranslatorLoad {
+export abstract class Executor implements TranslatorLoad {
   private active = 0;
   private readonly waiting = new Set<() => void>();
   readonly concurrency: number;
@@ -26,6 +36,10 @@ export abstract class ExecutionPool implements TranslatorLoad {
     this.concurrency = requestConcurrency;
   }
 
+  abstract translate(
+    text: TranslationText,
+    execution: TranslationExecution,
+  ): Promise<readonly string[]>;
   abstract estimate(text: TranslationText): number;
 
   /** 请求工作的保守等价量，包含缓存读取等待，不含缓存写入；不是已就绪的 HTTP 数。 */

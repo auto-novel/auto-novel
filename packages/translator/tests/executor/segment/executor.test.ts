@@ -1,9 +1,9 @@
 import { describe, expect, it, vi } from 'vite-plus/test';
 
-import type { SegmentBackend } from '../../src/segment/types';
-import type { TranslationUpdate } from '../../src/types';
-import { SegmentExecutor } from '../../src/segment/executor';
-import { deferred } from '../helpers';
+import type { SegmentBackend } from '../../../src/executor/segment/types';
+import type { TranslationUpdate } from '../../../src/types';
+import { SegmentExecutor } from '../../../src/executor/segment/executor';
+import { deferred } from '../../helpers';
 
 const execution = () => ({
   signal: new AbortController().signal,
@@ -21,8 +21,7 @@ describe('整任务分段执行器', () => {
       const run = execution();
       const lines = Array.from({ length: 31 }, () => '原文');
       await expect(
-        new SegmentExecutor().translate(
-          backend,
+        new SegmentExecutor(backend).translate(
           {
             lines,
             glossary: { 原文: '译文', 无关: '其他' },
@@ -58,10 +57,12 @@ describe('整任务分段执行器', () => {
       };
       const run = execution();
       const lines = ['甲', '  「乙」', '', '<图片>url', '丙'];
-      const executor = new SegmentExecutor({ segmentLength: 1, cache });
+      const executor = new SegmentExecutor(backend, {
+        segmentLength: 1,
+        cache,
+      });
       await expect(
         executor.translate(
-          backend,
           {
             lines,
             history: { lines, translatedLines: ['历史'], glossary: {} },
@@ -97,14 +98,10 @@ describe('整任务分段执行器', () => {
         .fn()
         .mockReturnValueOnce(first.promise)
         .mockResolvedValue(['译乙']);
-      const executor = new SegmentExecutor({ segmentLength: 1 });
+      const executor = new SegmentExecutor(backend, { segmentLength: 1 });
       const controller = new AbortController();
       const run = { ...execution(), signal: controller.signal };
-      const cancelled = executor.translate(
-        backend,
-        { lines: ['甲', '丙'] },
-        run,
-      );
+      const cancelled = executor.translate({ lines: ['甲', '丙'] }, run);
       expect(executor.pending).toBe(2);
       const rejection = expect(cancelled).rejects.toMatchObject({
         name: 'AbortError',
@@ -113,7 +110,7 @@ describe('整任务分段执行器', () => {
       controller.abort();
       expect(executor.pending).toBe(1);
       await rejection;
-      const next = executor.translate(backend, { lines: ['乙'] }, execution());
+      const next = executor.translate({ lines: ['乙'] }, execution());
       expect(executor.pending).toBe(2);
       await Promise.resolve();
       await Promise.resolve();
@@ -143,22 +140,14 @@ describe('整任务分段执行器', () => {
           active--;
         }
       });
-      const executor = new SegmentExecutor({
+      const executor = new SegmentExecutor(backend, {
         segmentLength: 1,
         requestConcurrency: 2,
       });
       const run = execution();
-      const first = executor.translate(
-        backend,
-        { lines: ['甲', '乙', '丙'] },
-        run,
-      );
+      const first = executor.translate({ lines: ['甲', '乙', '丙'] }, run);
       expect(executor.pending).toBe(3);
-      const second = executor.translate(
-        backend,
-        { lines: ['丁'] },
-        execution(),
-      );
+      const second = executor.translate({ lines: ['丁'] }, execution());
       expect(executor.pending).toBe(4);
       await vi.waitFor(() =>
         expect(backend.translate).toHaveBeenCalledTimes(2),
@@ -184,7 +173,7 @@ describe('整任务分段执行器', () => {
     });
 
     it('按分段数估算工作量，空输入至少为1', () => {
-      const executor = new SegmentExecutor();
+      const executor = new SegmentExecutor(createBackend());
       expect(executor.estimate({ lines: Array(120).fill('原文') })).toBe(4);
       expect(executor.estimate({ lines: [] })).toBe(1);
       expect(executor.estimate({ lines: ['长'.repeat(2000), '短'] })).toBe(2);
@@ -203,17 +192,15 @@ describe('整任务分段执行器', () => {
           key === '甲' ? write.promise : undefined,
         ),
       };
-      const executor = new SegmentExecutor({ cache });
+      const executor = new SegmentExecutor(backend, { cache });
       const run = execution();
       let settled = false;
-      const first = executor
-        .translate(backend, { lines: ['甲'] }, run)
-        .then((lines) => {
-          settled = true;
-          return lines;
-        });
+      const first = executor.translate({ lines: ['甲'] }, run).then((lines) => {
+        settled = true;
+        return lines;
+      });
       await expect(
-        executor.translate(backend, { lines: ['乙'] }, execution()),
+        executor.translate({ lines: ['乙'] }, execution()),
       ).resolves.toEqual(['译文']);
       read.resolve(undefined);
       await vi.waitFor(() =>
@@ -227,7 +214,7 @@ describe('整任务分段执行器', () => {
         lines: ['译文'],
       });
       await expect(
-        executor.translate(backend, { lines: ['丙'] }, execution()),
+        executor.translate({ lines: ['丙'] }, execution()),
       ).resolves.toEqual(['译文']);
       write.resolve();
       await expect(first).resolves.toEqual(['译文']);
@@ -241,7 +228,7 @@ describe('整任务分段执行器', () => {
         .fn()
         .mockReturnValueOnce(first.promise)
         .mockReturnValueOnce(second.promise);
-      const executor = new SegmentExecutor({ segmentLength: 1 });
+      const executor = new SegmentExecutor(backend, { segmentLength: 1 });
       const observer = vi.fn();
       const removed = vi.fn();
       executor.subscribe(() => {
@@ -249,11 +236,7 @@ describe('整任务分段执行器', () => {
       });
       const unsubscribe = executor.subscribe(observer);
       executor.subscribe(removed)();
-      const result = executor.translate(
-        backend,
-        { lines: ['甲', '乙'] },
-        execution(),
-      );
+      const result = executor.translate({ lines: ['甲', '乙'] }, execution());
       expect(observer).not.toHaveBeenCalled();
       await Promise.resolve();
       expect(observer).toHaveBeenCalledOnce();
@@ -282,12 +265,12 @@ describe('整任务分段执行器', () => {
         return pending.promise;
       });
       const run = execution();
-      const executor = new SegmentExecutor({
+      const executor = new SegmentExecutor(backend, {
         segmentLength: 1,
         requestConcurrency: 2,
       });
       await expect(
-        executor.translate(backend, { lines: ['甲', '乙', '丙'] }, run),
+        executor.translate({ lines: ['甲', '乙', '丙'] }, run),
       ).rejects.toBe(failure);
       expect(siblingSignal?.aborted).toBe(true);
       expect(backend.translate).toHaveBeenCalledTimes(2);
@@ -315,8 +298,7 @@ describe('整任务分段执行器', () => {
           }),
         };
         const run = execution();
-        const result = new SegmentExecutor().translate(
-          backend,
+        const result = new SegmentExecutor(backend).translate(
           { lines: ['甲'] },
           run,
         );
@@ -355,8 +337,7 @@ describe('整任务分段执行器', () => {
         throw new Error('观察者异常');
       });
       await expect(
-        new SegmentExecutor({ cache }).translate(
-          backend,
+        new SegmentExecutor(backend, { cache }).translate(
           { lines: ['甲'] },
           run,
         ),
@@ -376,8 +357,7 @@ describe('整任务分段执行器', () => {
       const run = { ...execution(), signal: controller.signal };
       run.onUpdate.mockImplementation(() => controller.abort());
       await expect(
-        new SegmentExecutor({ cache }).translate(
-          backend,
+        new SegmentExecutor(backend, { cache }).translate(
           { lines: ['甲'] },
           run,
         ),
@@ -393,16 +373,13 @@ describe('整任务分段执行器', () => {
     it('空输入完成100，预取消输入不开始执行', async () => {
       const backend = createBackend();
       const run = execution();
-      const executor = new SegmentExecutor();
-      await expect(
-        executor.translate(backend, { lines: [] }, run),
-      ).resolves.toEqual([]);
+      const executor = new SegmentExecutor(backend);
+      await expect(executor.translate({ lines: [] }, run)).resolves.toEqual([]);
       expect(run.onProgress).toHaveBeenCalledExactlyOnceWith(100);
       const controller = new AbortController();
       controller.abort();
       await expect(
         executor.translate(
-          backend,
           { lines: [] },
           {
             ...run,
@@ -414,6 +391,7 @@ describe('整任务分段执行器', () => {
     });
 
     it('并发与分段长度必须为正安全整数', () => {
+      const backend = createBackend();
       for (const value of [
         0,
         -1,
@@ -423,11 +401,11 @@ describe('整任务分段执行器', () => {
         Number.MAX_SAFE_INTEGER + 1,
       ]) {
         expect(
-          () => new SegmentExecutor({ requestConcurrency: value }),
+          () => new SegmentExecutor(backend, { requestConcurrency: value }),
         ).toThrow(RangeError);
-        expect(() => new SegmentExecutor({ segmentLength: value })).toThrow(
-          RangeError,
-        );
+        expect(
+          () => new SegmentExecutor(backend, { segmentLength: value }),
+        ).toThrow(RangeError);
       }
     });
   });
