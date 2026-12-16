@@ -76,7 +76,7 @@ function fakeDesktopHeader(headers: Record<string, string>): void {
   }
 }
 
-const r18CookieSites = [
+const presetCookieSites = [
   {
     hosts: ['nl.syosetu.com', 'novel18.syosetu.com'],
     domain: '.syosetu.com',
@@ -89,19 +89,25 @@ const r18CookieSites = [
     name: 'over18',
     value: 'off',
   },
+  {
+    hosts: ['syosetu.org', 'h.syosetu.org'],
+    domain: '.syosetu.org',
+    name: 'viewmode',
+    value: '%22pc%22',
+  },
 ];
 
-let bypassR18CookiesCheck: Promise<void> | undefined;
-const ensureBypassR18 = (addon: AddonApi) => {
+let bypassPresetCookiesCheck: Promise<void> | undefined;
+const ensureBypassPreset = (addon: AddonApi) => {
   if (typeof addon.cookiesPatch !== 'function') return;
 
-  bypassR18CookiesCheck ??= Promise.allSettled(
-    r18CookieSites.flatMap(({ hosts, domain, name, value }) =>
+  bypassPresetCookiesCheck ??= Promise.allSettled(
+    presetCookieSites.flatMap(({ hosts, domain, name, value }) =>
       hosts.map(async (host) =>
         addon.cookiesPatch({
           url: `https://${host}`,
           patches: {
-            over18: { name, domain, value },
+            [name]: { name, domain, value },
           },
         }),
       ),
@@ -109,11 +115,11 @@ const ensureBypassR18 = (addon: AddonApi) => {
   ).then((results) => {
     const failure = results.find((result) => result.status === 'rejected');
     if (failure) {
-      console.error('Failed to set over18 cookie:', failure.reason);
-      bypassR18CookiesCheck = undefined;
+      console.error('Failed to set preset cookie:', failure.reason);
+      bypassPresetCookiesCheck = undefined;
     }
   });
-  return bypassR18CookiesCheck;
+  return bypassPresetCookiesCheck;
 };
 
 const getLastRedirectUrl = (source: unknown): string | undefined => {
@@ -138,7 +144,7 @@ const getCrawler = lazy(async () => {
 
   const syosetuClient = ky.create({
     fetch: async (input: string | URL | Request, init?: RequestInit) => {
-      await ensureBypassR18(addon);
+      await ensureBypassPreset(addon);
       const headers = mergeHeaders(
         input instanceof Request ? input.headers : {},
         init?.headers,
@@ -162,7 +168,13 @@ const getCrawler = lazy(async () => {
         );
       }
 
-      await ensureBypassR18(addon);
+      const presetPromise = ensureBypassPreset(addon);
+      if (!presetPromise) {
+        throw new Error(
+          '当前版本的插件不兼容，无法爬取 Hameln，请更新插件到最新版本',
+        );
+      }
+      await presetPromise;
       const headers = mergeHeaders(
         input instanceof Request ? input.headers : {},
         init?.headers,
