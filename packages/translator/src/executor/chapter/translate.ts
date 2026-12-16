@@ -1,19 +1,6 @@
-/**
- * GPT 整章策略：在一个执行槽位中按批串行请求，适合需要完整上下文的预设。
- *
- * 为了保证模型输出能和原文逐段对齐，每段原文都会带一个稳定编号
- * （p0000、p0001…）。模型每次只翻译当前批次，但仍能看到整章原文、
- * 术语表和已经翻好的部分，从而保持称谓、语气和上下文一致。
- */
-import type { Glossary, Logger, PromptMessage } from '@/types';
+import type { Glossary, Logger } from '@/types';
 import { isContentRejection, TranslationRejected } from '@/errors';
 import { mergeTranslatedLines, splitPassthroughLines } from '@/lines';
-import {
-  outputInstructions,
-  parseBatchOutput,
-  type ChapterOutputFormat,
-  type Paragraph,
-} from './output';
 
 /** 一批原文在整章中的位置；index 为从 0 开始的批序号。 */
 export interface ChapterBatch {
@@ -22,16 +9,29 @@ export interface ChapterBatch {
   end: number;
 }
 
-export interface ChapterOptions {
-  rules: string;
-  outputFormat: ChapterOutputFormat;
-  complete: (
-    messages: PromptMessage[],
-    signal?: AbortSignal,
-  ) => Promise<string>;
+interface BatchRequest {
+  /** 仅含正文，index 是从 0 开始的整章原文行号。 */
+  lines: { index: number; text: string }[];
+  /** 当前批次之前的全部译文，按原文位置保留空行和图片行。 */
+  previous: readonly string[];
+  /** 上次内容校验失败的原因，仅用于当前批次的纠错重试。 */
+  correction?: string;
+  signal?: AbortSignal;
 }
 
-export interface ChapterInput extends ChapterOptions {
+/**
+ * 每章独立初始化上下文，所有批次和重试复用同一个翻译函数。
+ * 返回值须与请求的 lines 按顺序一一对应，每项为非空单行译文。
+ * 可重试或需拆批的失败（包括译文校验失败）应抛出 TranslationRejected，
+ * 其他异常将直接终止翻译。
+ */
+export type ChapterBackend = (
+  source: readonly string[],
+  glossary: Glossary,
+) => (request: BatchRequest) => Promise<string[]>;
+
+export interface ChapterInput {
+  backend: ChapterBackend;
   source: string[];
   glossary: Glossary;
   signal?: AbortSignal;
@@ -66,9 +66,6 @@ function waitForRetry(attempt: number, signal?: AbortSignal) {
   });
 }
 
-/** 按原文行号编号，至少四位；空行和图片行保留原位置。 */
-const paragraphId = (index: number) => `p${String(index).padStart(4, '0')}`;
-
 const planBatches = (total: number): ChapterBatch[] => {
   const batches: ChapterBatch[] = [];
   for (
@@ -85,40 +82,17 @@ const planBatches = (total: number): ChapterBatch[] => {
   return batches;
 };
 
-/** 全章上下文、已译内容和当前批次都不发送图片或空行。 */
-const toParagraphs = (lines: string[], start = 0) => {
-  const { indexes, content } = splitPassthroughLines(lines);
-  const paragraphs = content.map((text, i) => ({
-    id: paragraphId(start + indexes[i]),
-    text,
-  }));
-  return { indexes, paragraphs };
-};
-
-const numberedLines = (paragraphs: Paragraph[]) =>
-  paragraphs.map(({ id, text }) => `${id}#${text}`).join('\n');
-
 export async function translateChapter({
   source,
   glossary,
-  rules,
-  outputFormat,
-  complete,
+  backend,
   signal,
   onLog,
   onBatchStart,
   onBatchComplete,
 }: ChapterInput): Promise<string[]> {
   const translated: string[] = [];
-  // 每次请求都会重复带上整章原文和术语表：模型看到当前批次之外的内容后，
-  // 更容易保持人物称谓、语气和专有名词的一致。这部分只作为输入，不产生译文输出。
-  const prefix = [
-    `<chapter_source>\n${numberedLines(toParagraphs(source).paragraphs)}\n</chapter_source>`,
-    `<glossary>\n${Object.entries(glossary)
-      .map(([jp, zh]) => `${jp} => ${zh}`)
-      .join('\n')}\n</glossary>`,
-  ].join('\n\n');
-
+  const request = backend(source, glossary);
   const batches = planBatches(source.length);
 
   const translateBatch = async (
@@ -126,46 +100,25 @@ export async function translateChapter({
     previous: string[],
   ): Promise<string[]> => {
     const lines = source.slice(batch.start, batch.end);
-    const { indexes, paragraphs } = toParagraphs(lines, batch.start);
-    const count = paragraphs.length;
+    const { indexes, content } = splitPassthroughLines(lines);
+    const count = content.length;
     if (count === 0) return lines;
-    let retryPrompt = '';
+    const current = content.map((text, i) => ({
+      index: batch.start + indexes[i],
+      text,
+    }));
+    let correction: string | undefined;
     let hadRequestFailure = false;
     for (let attempt = 0; attempt <= MAX_BATCH_RETRY_COUNT; attempt++) {
       signal?.throwIfAborted();
-      // 请求结构：system 放翻译规则和输出格式；user 按
-      // 「整章原文 → 已译内容 → 当前批次」摆放，最后明确要求返回本批译文。
-      // 把 current_batch 放在最后，模型更容易把注意力落在真正要翻译的段落上。
       try {
-        const response = await complete(
-          [
-            {
-              role: 'system',
-              content: `${rules}\n全章原文和已译部分供理解上下文，只翻译 current_batch。
-${outputInstructions[outputFormat]}
-每段对应一行非空译文，不要合并或拆分段落。`,
-            },
-            {
-              role: 'user',
-              content: [
-                prefix,
-                `<translated_so_far>\n${numberedLines(toParagraphs(previous).paragraphs)}\n</translated_so_far>`,
-                `<current_batch>\n${numberedLines(paragraphs)}\n</current_batch>`,
-                `请返回本批 ${count} 段的译文。`,
-                retryPrompt,
-              ]
-                .filter(Boolean)
-                .join('\n\n'),
-            },
-          ],
+        const translations = await request({
+          lines: current,
+          previous,
+          correction,
           signal,
-        );
+        });
         signal?.throwIfAborted();
-        const translations = parseBatchOutput(
-          response,
-          outputFormat,
-          paragraphs,
-        );
         return mergeTranslatedLines(lines, indexes, translations);
       } catch (error) {
         signal?.throwIfAborted();
@@ -180,13 +133,13 @@ ${outputInstructions[outputFormat]}
           break;
         }
         onLog?.(
-          `批次 ${batch.index + 1}，${paragraphs[0].id}-${paragraphs[count - 1].id} 重试 ${attempt + 1}/${MAX_BATCH_RETRY_COUNT}：${error.message}`,
+          `批次 ${batch.index + 1}，第 ${current[0].index + 1}-${current[count - 1].index + 1} 行重试 ${attempt + 1}/${MAX_BATCH_RETRY_COUNT}：${error.message}`,
         );
         if (!contentFailure) {
           await waitForRetry(attempt, signal);
           continue;
         }
-        retryPrompt = `上次翻译失败：${error.message}。请按规定格式重新返回当前批次完整的 ${count} 段译文，不要只补漏段。`;
+        correction = error.message;
       }
     }
 

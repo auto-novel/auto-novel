@@ -3,11 +3,12 @@ import { Executor, type ExecutionContext } from '../base';
 import {
   translateChapter,
   type ChapterBatch,
-  type ChapterOptions,
+  type ChapterBackend,
 } from './translate';
 import { isAbortError } from '@/utils';
 
-interface ChapterExecutorOptions extends ChapterOptions {
+interface ChapterExecutorOptions {
+  backend: ChapterBackend;
   requestConcurrency?: number;
   log?: Logger;
 }
@@ -44,9 +45,7 @@ export class ChapterExecutor extends Executor {
       const lines = await translateChapter({
         source: [...text.lines],
         glossary: text.glossary ?? {},
-        rules: this.config.rules,
-        outputFormat: this.config.outputFormat,
-        complete: this.config.complete,
+        backend: this.config.backend,
         signal,
         onLog: (...args) => observe(() => this.config.log?.(...args)),
         onBatchStart: (batch) => {

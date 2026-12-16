@@ -14,7 +14,7 @@ export {
   findChapterPresetGroup,
   getChapterModelPreset,
 } from './translator/llm-chapter-presets';
-export type { ChapterOutputFormat } from './executor/chapter/output';
+export type { ChapterOutputFormat } from './translator/llm-chapter-output';
 export type {
   ChapterPreset,
   ChapterPresetGroup,

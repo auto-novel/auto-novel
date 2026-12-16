@@ -9,7 +9,7 @@ import type {
 import { validateTranslationLines } from '@/lines';
 import { getPreviousSource, isAbortError } from '@/utils';
 import { TranslationRejected } from '@/errors';
-import { createTranslationCacheKey } from '@/executor/segment/cache';
+import { createTranslationCacheKey } from './segment-cache';
 import { createOpenAiApi } from './sakura-client';
 import { SegmentExecutor } from '@/executor/segment/executor';
 import {

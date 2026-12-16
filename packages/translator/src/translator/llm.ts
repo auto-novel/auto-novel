@@ -16,7 +16,8 @@ import { getPreviousSource, isAbortError, randomUUID } from '@/utils';
 import { createPiAiCompletion, type PiAiProtocol } from './llm-client';
 import { TranslationRejected } from '@/errors';
 import { createOpenAiPromptBuilder } from './llm-prompt';
-import { createTranslationCacheKey } from '@/executor/segment/cache';
+import { createTranslationCacheKey } from './segment-cache';
+import { createChapterBackend } from './llm-chapter-prompt';
 import { SegmentExecutor } from '@/executor/segment/executor';
 import { ChapterExecutor } from '@/executor/chapter/executor';
 import type { ChapterPreset } from './llm-chapter-presets';
@@ -57,9 +58,7 @@ function createChapterExecutor({
   return new ChapterExecutor({
     requestConcurrency,
     log,
-    rules: preset.rules,
-    outputFormat: preset.outputFormat,
-    async complete(messages, signal) {
+    backend: createChapterBackend(preset, async (messages, signal) => {
       const { text } = await createPiAiCompletion({
         protocol: preset.protocol,
         endpoint: preset.endpoint,
@@ -70,7 +69,7 @@ function createChapterExecutor({
         signal,
       });
       return text;
-    },
+    }),
   });
 }
 

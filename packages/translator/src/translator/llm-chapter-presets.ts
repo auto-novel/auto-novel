@@ -1,4 +1,4 @@
-import type { ChapterOutputFormat } from '@/executor/chapter/output';
+import type { ChapterOutputFormat } from './llm-chapter-output';
 import type { PiAiProtocol } from './llm-client';
 
 /** 每个模型独立声明协议、翻译准则、输出格式和 API 参数。 */

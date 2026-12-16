@@ -15,7 +15,7 @@ export interface Paragraph {
  * - paragraph-id：逐行返回“段落ID#译文”，最容易发现漏段、串段；
  * - lines：一行一段，最省 token，但最依赖模型遵循指令的能力。
  *
- * 三种格式解析后都会归一成 string[]
+ * 三种格式解析后都会归一成 string[]。
  */
 export const outputInstructions: Record<ChapterOutputFormat, string> = {
   json: '按 current_batch 原顺序返回 JSON，例如 {"translations":[{"id":"p0000","text":"第一段译文"},{"id":"p0002","text":"第二段译文"}]}。逐段照抄对应 ID，编号可跳号，不要重新编号，text 仅含译文。',
