@@ -8,9 +8,11 @@ import {
   validateGptWorkerBatch,
 } from './gptWorkerForm';
 
-import type { GptPipelineWorker } from '@/model/Translator';
+import type { GptPipelineWorker, TranslatorPresetId } from '@/model/Translator';
 import { useGptPipelineWorkspaceStore } from '@/stores';
 import {
+  chapterPresets,
+  findChapterPresetGroup,
   llmProfiles,
   type LlmProfileId,
   type ReasoningEffort,
@@ -48,22 +50,41 @@ const defaultEndpoint = (profileId: LlmProfileId) => {
 
 type EffortChoice = ReasoningEffort | 'default';
 
+const defaultPreset = chapterPresets[0];
+const presetOptions: { label: string; value: TranslatorPresetId }[] = [
+  { label: '通用', value: 'general' },
+  ...chapterPresets.map(({ id, label }) => ({ label, value: id })),
+];
+
 const initFormValue = (worker?: GptPipelineWorker) => {
+  const { preset = 'general' } = worker ?? { preset: defaultPreset.id };
+  const group = findChapterPresetGroup(preset);
+  // 旧通用 Worker 未指定 profile 时，执行器使用 OpenAI。
+  const defaultProfile =
+    worker && preset === 'general' ? 'openai' : DEFAULT_PROFILE_ID;
   const profile = llmProfiles.find(
-    (p) => p.id === (worker?.profile ?? DEFAULT_PROFILE_ID),
+    (p) => p.id === (worker?.profile ?? defaultProfile),
   );
   const effort = profile?.efforts.find((e) => e === worker?.reasoningEffort);
-  if (props.show && (!profile || effort !== worker?.reasoningEffort)) {
+  if (
+    props.show &&
+    preset === 'general' &&
+    (!profile || effort !== worker?.reasoningEffort)
+  ) {
     Toast.warning('已保存的模型配置参数无效，已恢复默认参数，请确认后保存');
   }
   const profileId = profile?.id ?? DEFAULT_PROFILE_ID;
   const reasoningEffort: EffortChoice = effort ?? 'default';
   return {
+    preset,
+    chapterModel:
+      worker && group ? worker.model : defaultPreset.models[0].model,
     id: worker?.id ?? '',
-    model: worker?.model ?? 'deepseek-v4-pro',
+    model: worker?.model ?? '',
     endpoint: worker?.endpoint ?? defaultEndpoint(profileId),
     key: worker?.key ?? '',
     concurrency: worker?.concurrency ?? 1,
+    batchConcurrency: { general: 1, chapter: 10 },
     profileId,
     reasoningEffort,
   };
@@ -72,6 +93,24 @@ const initFormValue = (worker?: GptPipelineWorker) => {
 const formRef = useTemplateRef<Form<FormSchema>>('form');
 
 const formValue = ref(initFormValue(props.worker));
+const isGeneral = computed(() => formValue.value.preset === 'general');
+const chapterGroup = computed(() =>
+  findChapterPresetGroup(formValue.value.preset),
+);
+const chapterModel = computed(() =>
+  chapterGroup.value?.models.find(
+    (m) => m.model === formValue.value.chapterModel,
+  ),
+);
+const presetError = computed(() => {
+  if (isGeneral.value) return;
+  if (!chapterGroup.value) {
+    return { name: 'preset', message: '翻译模式已失效，请重新选择翻译模式' };
+  }
+  if (!chapterModel.value) {
+    return { name: 'chapterModel', message: '模型已失效，请重新选择模型' };
+  }
+});
 
 /** 已保存或手动输入的 API 端点不随接口格式切换而覆盖。 */
 const preserveEndpoint = ref(Boolean(props.worker?.endpoint.trim()));
@@ -118,19 +157,26 @@ const doValidate = async () =>
   Boolean(await formRef.value?.validate({ silent: true }));
 
 const addFormValue = computed(() => ({
-  endpoint: formValue.value.endpoint,
-  models: modelText.value,
+  endpoint: chapterModel.value?.endpoint ?? formValue.value.endpoint,
+  models: isGeneral.value ? modelText.value : (chapterModel.value?.model ?? ''),
   keys: keyText.value,
 }));
 
-const validateForm = () =>
-  props.worker === undefined
-    ? validateGptWorkerBatch(addFormValue.value)
-    : validateGptWorker(formValue.value, otherWorkers.value);
+const validateForm = () => {
+  if (presetError.value) return [presetError.value];
+  if (!props.worker) return validateGptWorkerBatch(addFormValue.value);
+  return validateGptWorker(
+    { ...formValue.value, ...modelConfig(formValue.value.model) },
+    otherWorkers.value,
+  );
+};
 
 const modelText = ref('');
 const keyText = ref('');
-const defaultConcurrency = ref(1);
+const batchMode = computed(() => (isGeneral.value ? 'general' : 'chapter'));
+const defaultConcurrency = computed(
+  () => formValue.value.batchConcurrency[batchMode.value],
+);
 const keyIds = new Map<string, number>();
 const workerNames = reactive<Record<string, string>>({});
 const workerConcurrencies = reactive<Record<string, number>>({});
@@ -148,12 +194,13 @@ watch(
       for (const uid of Object.keys(workerNames)) delete workerNames[uid];
       for (const uid of Object.keys(workerConcurrencies))
         delete workerConcurrencies[uid];
-      defaultConcurrency.value = 1;
     }
   },
 );
 
-const models = computed(() => [...new Set(parseWorkerLines(modelText.value))]);
+const models = computed(() => [
+  ...new Set(parseWorkerLines(addFormValue.value.models)),
+]);
 const keys = computed(() => parseWorkerLines(keyText.value));
 
 interface GeneratedWorker {
@@ -183,36 +230,20 @@ const generatedWorkers = computed<GeneratedWorker[]>(() => {
         keyId = keyIds.size;
         keyIds.set(key, keyId);
       }
-      const uid = JSON.stringify([model, keyId]);
+      // 整章模式每个 Key 只有一行，切换模型不丢弃该行手填的名称和并发。
+      const uid = JSON.stringify([
+        formValue.value.preset,
+        isGeneral.value ? model : null,
+        keyId,
+      ]);
       result.push({ uid, id, model, key });
     }
   }
   return result;
 });
 
-watch(generatedWorkers, (ws) => {
-  const newIds = new Set(ws.map((w) => w.uid));
-  for (const key of Object.keys(workerNames)) {
-    if (!newIds.has(key)) delete workerNames[key];
-  }
-  for (const key of Object.keys(workerConcurrencies)) {
-    if (!newIds.has(key)) delete workerConcurrencies[key];
-  }
-  for (const w of ws) {
-    if (!(w.uid in workerConcurrencies)) {
-      workerConcurrencies[w.uid] = defaultConcurrency.value;
-    }
-  }
-});
-
 const maskKey = (key: string) =>
   key.length > 8 ? `••••${key.slice(-4)}` : '••••';
-
-watch(defaultConcurrency, (val) => {
-  for (const w of generatedWorkers.value) {
-    workerConcurrencies[w.uid] = val;
-  }
-});
 
 const workerName = (worker: GeneratedWorker) =>
   (workerNames[worker.uid] ?? worker.id).trim();
@@ -230,9 +261,19 @@ const validateIds = (): string | null => {
   return null;
 };
 
-const profileForSave = () => {
-  const { profileId, reasoningEffort } = formValue.value;
+const modelConfig = (model: string) => {
+  const { preset, endpoint, profileId, reasoningEffort } = formValue.value;
+  if (chapterModel.value) {
+    return {
+      preset,
+      model: chapterModel.value.model,
+      endpoint: chapterModel.value.endpoint,
+    };
+  }
   return {
+    preset,
+    model: model.trim(),
+    endpoint: endpoint.trim(),
     profile: profileId,
     reasoningEffort:
       reasoningEffort === 'default' ? undefined : reasoningEffort,
@@ -240,15 +281,12 @@ const profileForSave = () => {
 };
 
 const addWorkers = () => {
-  const endpoint = formValue.value.endpoint.trim();
   for (const w of generatedWorkers.value) {
     workspace.addWorker({
       id: workerName(w),
-      model: w.model,
-      endpoint,
       key: w.key,
       concurrency: workerConcurrencies[w.uid] ?? defaultConcurrency.value,
-      ...profileForSave(),
+      ...modelConfig(w.model),
     });
   }
 };
@@ -264,14 +302,12 @@ const save = () => {
     Toast.success(`已添加 ${generatedWorkers.value.length} 个翻译器`);
     emit('update:show', false);
   } else {
-    const { id, model, endpoint, key, concurrency } = formValue.value;
+    const { id, model, key, concurrency } = formValue.value;
     const worker = {
       id: id.trim(),
-      model: model.trim(),
-      endpoint: endpoint.trim(),
       key: key.trim(),
       concurrency,
-      ...profileForSave(),
+      ...modelConfig(model),
     };
     const index = workspaceRef.value.workers.findIndex(
       (w) => w.id === props.worker?.id,
@@ -298,15 +334,21 @@ const submitAndContinue = async () => {
 };
 
 const verb = computed(() => (props.worker === undefined ? '添加' : '更新'));
+const fieldUi = {
+  root: 'max-sm:flex-col max-sm:gap-1 sm:gap-3',
+  wrapper: 'shrink-0 sm:w-16',
+  container: 'min-w-0 max-sm:w-full sm:flex-1',
+  help: 'text-warning',
+};
 </script>
 
 <template>
   <UModal
-    :ui="{ content: 'max-w-[calc(100vw-16px)]' }"
+    :ui="{ content: 'max-w-[calc(100vw-2rem)]', footer: 'justify-end' }"
     :open="show"
     @update:open="$emit('update:show', $event)"
     :title="verb + '翻译器'"
-    class="w-[min(750px,calc(100%-16px))]"
+    class="w-150"
   >
     <template #body>
       <UForm
@@ -315,12 +357,45 @@ const verb = computed(() => (props.worker === undefined ? '添加' : '更新'));
         :validate="validateForm"
         :validate-on="['input', 'change']"
         :validate-on-input-delay="0"
-        class="space-y-5"
+        class="space-y-4"
         @submit="save"
       >
         <UFormField
           orientation="horizontal"
-          :ui="{ container: 'flex-1 min-w-0' }"
+          :ui="fieldUi"
+          name="preset"
+          label="翻译模式"
+          :error="presetError?.name === 'preset' && presetError.message"
+        >
+          <USelect
+            v-model="formValue.preset"
+            :items="presetOptions"
+            aria-label="翻译模式"
+            placeholder="请选择翻译模式"
+            class="w-full"
+            @update:model-value="formRef?.clear()"
+          />
+        </UFormField>
+        <UFormField
+          v-if="chapterGroup"
+          orientation="horizontal"
+          :ui="fieldUi"
+          name="chapterModel"
+          label="模型"
+          :error="presetError?.name === 'chapterModel' && presetError.message"
+        >
+          <USelect
+            v-model="formValue.chapterModel"
+            :items="chapterGroup.models.map(({ model }) => model)"
+            aria-label="模型"
+            placeholder="请选择模型"
+            class="w-full"
+          />
+        </UFormField>
+        <UFormField
+          v-if="isGeneral"
+          orientation="horizontal"
+          :ui="fieldUi"
           eager-validation
           label="接口格式"
         >
@@ -334,8 +409,9 @@ const verb = computed(() => (props.worker === undefined ? '添加' : '更新'));
         </UFormField>
 
         <UFormField
+          v-if="isGeneral"
           orientation="horizontal"
-          :ui="{ container: 'flex-1 min-w-0' }"
+          :ui="fieldUi"
           label="思考强度"
         >
           <USelect
@@ -348,11 +424,12 @@ const verb = computed(() => (props.worker === undefined ? '添加' : '更新'));
         <!-- 添加模式：批量 -->
         <template v-if="props.worker === undefined">
           <UFormField
+            v-if="isGeneral"
             orientation="horizontal"
-            :ui="{ container: 'flex-1 min-w-0' }"
+            :ui="fieldUi"
             eager-validation
             name="endpoint"
-            label="API端点"
+            label="API 端点"
           >
             <UInput
               class="w-full"
@@ -363,8 +440,9 @@ const verb = computed(() => (props.worker === undefined ? '添加' : '更新'));
           </UFormField>
 
           <UFormField
+            v-if="isGeneral"
             orientation="horizontal"
-            :ui="{ container: 'flex-1 min-w-0' }"
+            :ui="fieldUi"
             eager-validation
             name="models"
             label="模型"
@@ -372,7 +450,7 @@ const verb = computed(() => (props.worker === undefined ? '添加' : '更新'));
             <UTextarea
               class="w-full"
               v-model="modelText"
-              placeholder="每行一个模型名&#10;deepseek-v4-pro&#10;deepseek-v4-flash"
+              placeholder="每行一个模型名"
               autoresize
               :rows="2"
               :maxrows="5"
@@ -381,15 +459,15 @@ const verb = computed(() => (props.worker === undefined ? '添加' : '更新'));
 
           <UFormField
             orientation="horizontal"
-            :ui="{ container: 'flex-1 min-w-0' }"
+            :ui="fieldUi"
             eager-validation
             name="keys"
-            label="Key"
+            label="API Key"
           >
             <UTextarea
               class="w-full"
               v-model="keyText"
-              placeholder="每行一个Key&#10;sk-xxxxxxxx&#10;sk-yyyyyyyy"
+              placeholder="每行一个 API Key"
               autoresize
               :rows="2"
               :maxrows="5"
@@ -398,27 +476,25 @@ const verb = computed(() => (props.worker === undefined ? '添加' : '更新'));
 
           <UFormField
             orientation="horizontal"
-            :ui="{ container: 'flex-1 min-w-0' }"
+            :ui="fieldUi"
             eager-validation
             label="默认并发"
           >
             <UInputNumber
-              class="w-full"
-              v-model="defaultConcurrency"
+              class="w-36"
+              v-model="formValue.batchConcurrency[batchMode]"
               :min="1"
               :max="100"
             />
           </UFormField>
 
           <UFormField
-            orientation="horizontal"
-            :ui="{ container: 'flex-1 min-w-0' }"
-            eager-validation
             v-if="generatedWorkers.length > 0"
+            :ui="{ container: 'mt-2 overflow-x-auto' }"
             label="预览"
           >
             <table
-              class="content-table rounded-[3px] border border-default [&>tbody>tr:last-child>td]:border-b-0 [&_tr>:not(:last-child)]:border-r"
+              class="content-table min-w-120 rounded-[3px] border border-default [&>tbody>tr:last-child>td]:border-b-0 [&_tr>:not(:last-child)]:border-r"
             >
               <thead>
                 <tr>
@@ -440,7 +516,7 @@ const verb = computed(() => (props.worker === undefined ? '添加' : '更新'));
                       @update:model-value="workerNames[w.uid] = $event"
                     />
                   </td>
-                  <td>{{ w.model }}</td>
+                  <td class="max-w-48 wrap-anywhere">{{ w.model }}</td>
                   <td class="text-[12px] font-[monospace]">
                     {{ maskKey(w.key) }}
                   </td>
@@ -455,7 +531,7 @@ const verb = computed(() => (props.worker === undefined ? '添加' : '更新'));
                         '[&::-webkit-outer-spin-button]:m-0',
                         '[&::-webkit-outer-spin-button]:appearance-none',
                       ]"
-                      :value="workerConcurrencies[w.uid]"
+                      :value="workerConcurrencies[w.uid] ?? defaultConcurrency"
                       min="1"
                       max="100"
                       @input="
@@ -475,10 +551,10 @@ const verb = computed(() => (props.worker === undefined ? '添加' : '更新'));
         <template v-else>
           <UFormField
             orientation="horizontal"
-            :ui="{ container: 'flex-1 min-w-0' }"
+            :ui="fieldUi"
             eager-validation
             name="id"
-            label="名字"
+            label="显示名称"
           >
             <UInput
               class="w-full"
@@ -487,8 +563,9 @@ const verb = computed(() => (props.worker === undefined ? '添加' : '更新'));
             />
           </UFormField>
           <UFormField
+            v-if="isGeneral"
             orientation="horizontal"
-            :ui="{ container: 'flex-1 min-w-0' }"
+            :ui="fieldUi"
             eager-validation
             name="model"
             label="模型"
@@ -500,11 +577,12 @@ const verb = computed(() => (props.worker === undefined ? '添加' : '更新'));
             />
           </UFormField>
           <UFormField
+            v-if="isGeneral"
             orientation="horizontal"
-            :ui="{ container: 'flex-1 min-w-0' }"
+            :ui="fieldUi"
             eager-validation
             name="endpoint"
-            label="API端点"
+            label="API 端点"
           >
             <UInput
               class="w-full"
@@ -517,9 +595,9 @@ const verb = computed(() => (props.worker === undefined ? '添加' : '更新'));
             orientation="horizontal"
             eager-validation
             name="key"
-            label="Key"
+            label="API Key"
             :help="duplicateKeyWarning"
-            :ui="{ container: 'flex-1 min-w-0', help: 'text-warning' }"
+            :ui="fieldUi"
           >
             <UInput
               class="w-full"
@@ -529,13 +607,13 @@ const verb = computed(() => (props.worker === undefined ? '添加' : '更新'));
           </UFormField>
           <UFormField
             orientation="horizontal"
-            :ui="{ container: 'flex-1 min-w-0' }"
+            :ui="fieldUi"
             eager-validation
             name="concurrency"
             label="并发数"
           >
             <UInputNumber
-              class="w-full"
+              class="w-36"
               v-model="formValue.concurrency"
               :min="1"
               :max="100"
