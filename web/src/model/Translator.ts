@@ -67,8 +67,9 @@ export function toTranslatorConfig(
     };
   }
   const gpt = worker as GptPipelineWorker;
-  const preset = findChapterPresetGroup(gpt.preset);
-  if (preset) {
+  if (gpt.preset !== undefined && gpt.preset !== 'general') {
+    const preset = findChapterPresetGroup(gpt.preset);
+    if (!preset) throw new Error('翻译模式已失效，请重新选择翻译模式');
     return {
       kind: 'openai',
       strategy: 'chapter',

@@ -59,12 +59,13 @@ const testWorker = async () => {
   const reasoningLogs: string[] = [];
   // 与工作区使用相同的翻译器配置，验证内置重试、校验与降级。
   await Toast.promise(
-    createTranslator({
-      ...toTranslatorConfig(props.translatorId, props.worker),
-      log: (msg) => {
-        if (msg.startsWith('思考：')) reasoningLogs.push(msg);
-      },
-    }).then(async (translator) => {
+    (async () => {
+      const translator = await createTranslator({
+        ...toTranslatorConfig(props.translatorId, props.worker),
+        log: (msg) => {
+          if (msg.startsWith('思考：')) reasoningLogs.push(msg);
+        },
+      });
       const lines = await translator.translate(
         { lines: textJp },
         { signal: new AbortController().signal, onProgress: () => {} },
@@ -72,7 +73,7 @@ const testWorker = async () => {
       const parts = [`原文：${textJp[0]}`, `译文：${lines.join('')}`];
       if (reasoningLogs.length) parts.push(reasoningLogs.join('\n'));
       return parts.join('\n');
-    }),
+    })(),
     {
       loading: '正在测试翻译器…',
       error: (reason) => getApiErrorMessage(reason, '翻译器错误'),

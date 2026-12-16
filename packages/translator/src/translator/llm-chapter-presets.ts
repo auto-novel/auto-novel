@@ -63,7 +63,7 @@ const deepseek = {
 const deepseekPresets: ChapterPreset[] = [
   {
     ...deepseek,
-    model: 'deepseek-v4-flash',
+    model: 'deepseek-flash',
   },
   {
     ...deepseek,
@@ -75,7 +75,7 @@ const deepseekPresets: ChapterPreset[] = [
 export const chapterPresets = [
   {
     id: 'deepseek',
-    label: 'DeepSeek',
+    label: 'Deepseek',
     models: deepseekPresets,
   },
 ] as const satisfies readonly ChapterPresetGroup[];
