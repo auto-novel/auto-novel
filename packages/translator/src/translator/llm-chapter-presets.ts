@@ -1,11 +1,8 @@
 import type { ChapterOutputFormat } from './llm-chapter-output';
-import type { PiAiProtocol } from './llm-client';
+import type { LlmRequestConfig } from './llm-client';
 
 /** 每个模型独立声明协议、翻译准则、输出格式和 API 参数。 */
-export interface ChapterPreset {
-  model: string;
-  endpoint: string;
-  protocol: PiAiProtocol;
+export interface ChapterPreset extends LlmRequestConfig {
   outputFormat: ChapterOutputFormat;
   rules: string;
   requestParams: Record<string, unknown>;

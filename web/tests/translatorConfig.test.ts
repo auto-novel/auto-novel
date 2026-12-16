@@ -1,6 +1,10 @@
 import { describe, expect, it } from 'vite-plus/test';
 
-import { toTranslatorConfig } from '../src/model/Translator';
+import {
+  migrateGptProfile,
+  toTranslatorConfig,
+  type GptPipelineWorker,
+} from '../src/model/Translator';
 import { chapterPresets } from '@auto-novel/translator/metadata';
 
 describe('workspace translator config', () => {
@@ -43,16 +47,34 @@ describe('workspace translator config', () => {
         key: 'secret',
         model: 'model',
         concurrency: 3,
-        profile: { id: 'deepseek' },
+        profile: 'deepseek',
+        reasoningEffort: 'none',
       }),
     ).toEqual({
       kind: 'openai',
       endpoint: 'https://api.example.com',
       key: 'secret',
       model: 'model',
-      profile: { id: 'deepseek' },
+      profile: 'deepseek',
+      reasoningEffort: 'none',
       requestConcurrency: 3,
       segmentLength: undefined,
     });
+  });
+
+  it.each([
+    ['high', 'high'],
+    ['__default__', undefined],
+    [null, undefined],
+  ])('migrates legacy effort %s once', (value, expected) => {
+    const worker: GptPipelineWorker = JSON.parse(
+      JSON.stringify({
+        profile: { id: 'anthropic', values: { reasoning_effort: value } },
+      }),
+    );
+    migrateGptProfile(worker);
+    migrateGptProfile(worker);
+    expect(worker.profile).toBe('anthropic');
+    expect(worker.reasoningEffort).toBe(expected);
   });
 });

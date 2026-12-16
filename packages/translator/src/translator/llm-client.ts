@@ -14,13 +14,16 @@ export type PiAiProtocol =
   | 'openai-responses'
   | 'anthropic-messages';
 
-export interface PiAiCompletionRequest {
+export interface LlmRequestConfig {
   protocol: PiAiProtocol;
   endpoint: string;
-  key: string;
   model: string;
-  messages: PromptMessage[];
   requestParams?: Record<string, unknown>;
+}
+
+export interface PiAiCompletionRequest extends LlmRequestConfig {
+  key: string;
+  messages: PromptMessage[];
   signal?: AbortSignal;
   fetch?: FetchFunction;
   /** 同一翻译器的请求、重试和降级共用会话。 */

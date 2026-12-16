@@ -413,11 +413,14 @@ export function useWorkspaceRuntime(translatorId: WorkspaceTranslatorId) {
       const secrets = 'key' in w ? [w.key] : [];
       const log = (msg: string) => appendLog(w.id, msg, 'info', secrets);
       log('正在启动翻译器');
-      const t = await createTranslator({
-        ...toTranslatorConfig(translatorId, w),
-        cache: segmentCache,
-        log,
-      });
+      const config = toTranslatorConfig(translatorId, w);
+      if (
+        config.kind === 'sakura' ||
+        (config.kind === 'openai' && config.strategy !== 'chapter')
+      ) {
+        config.cache = segmentCache;
+      }
+      const t = await createTranslator({ ...config, log });
 
       if (workerStates.value.get(workerId) !== state) return;
 

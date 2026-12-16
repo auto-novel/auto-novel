@@ -1,7 +1,8 @@
 import type { Glossary } from './Glossary';
 import type { TranslatorConfig } from '@auto-novel/translator';
 import {
-  type OpenAiProfileSelection,
+  type LlmProfileId,
+  type ReasoningEffort,
   type ChapterPresetId,
   findChapterPresetGroup,
   getChapterModelPreset,
@@ -22,11 +23,26 @@ export interface GptWorker {
 
 export interface GptPipelineWorker extends GptWorker {
   concurrency: number;
-  profile?: OpenAiProfileSelection;
+  profile?: LlmProfileId;
+  reasoningEffort?: ReasoningEffort;
   preset?: TranslatorPresetId;
 }
 
 export type TranslatorPresetId = 'general' | ChapterPresetId;
+
+/** 只在读取旧工作区时展开 profile.values，具体强度由翻译器校验。 */
+export function migrateGptProfile(worker: GptPipelineWorker) {
+  const legacy: unknown = worker.profile;
+  if (!legacy || typeof legacy !== 'object' || !('id' in legacy)) return;
+  const { id, values } = legacy as {
+    id: LlmProfileId;
+    values?: { reasoning_effort?: ReasoningEffort | '__default__' | null };
+  };
+  const effort = values?.reasoning_effort;
+  worker.profile = id;
+  worker.reasoningEffort =
+    effort === '__default__' ? undefined : (effort ?? undefined);
+}
 
 export interface SakuraWorker {
   id: string;
@@ -67,6 +83,7 @@ export function toTranslatorConfig(
     key: gpt.key,
     model: gpt.model,
     profile: gpt.profile,
+    reasoningEffort: gpt.reasoningEffort,
     requestConcurrency: worker.concurrency ?? 1,
     segmentLength: undefined,
   };

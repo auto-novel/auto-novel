@@ -11,9 +11,9 @@ import { TranslationRejected } from '../../src/errors';
 import { TRANSLATION_RETRIES } from '../../src/executor/segment/attempt';
 import { chapterPresets } from '../../src/metadata';
 import {
-  OpenAiTranslator,
-  OpenAiSegmentBackend,
-  type OpenAiSegmentConfig,
+  LlmTranslator,
+  LlmSegmentBackend,
+  type LlmSegmentConfig,
 } from '../../src/translator/llm';
 import * as client from '../../src/translator/llm-client';
 
@@ -21,16 +21,16 @@ const execution = () => ({
   signal: new AbortController().signal,
   onProgress: () => {},
 });
-const segmentConfig = (config: Partial<OpenAiSegmentConfig> = {}) => ({
+const segmentConfig = (config: Partial<LlmSegmentConfig> = {}) => ({
   endpoint: 'https://api.example.test',
   key: 'test-key',
   model: 'model-1',
   ...config,
 });
-const createTranslator = (config?: Partial<OpenAiSegmentConfig>) =>
-  new OpenAiTranslator(segmentConfig(config));
+const createTranslator = (config?: Partial<LlmSegmentConfig>) =>
+  new LlmTranslator(segmentConfig(config));
 
-describe('OpenAiTranslator', () => {
+describe('LlmTranslator', () => {
   beforeEach(() => {
     vi.spyOn(client, 'createPiAiCompletion').mockResolvedValue({
       text: '#1:译文',
@@ -43,7 +43,7 @@ describe('OpenAiTranslator', () => {
 
   it('整章策略按预设调用客户端，只将正文交给章节解析器', async () => {
     const preset = chapterPresets[0].models[0];
-    const translator = new OpenAiTranslator({
+    const translator = new LlmTranslator({
       strategy: 'chapter',
       preset,
       key: 'test-key',
@@ -103,12 +103,10 @@ describe('OpenAiTranslator', () => {
     const build = vi.fn(() => messages);
     const parseAnswer = vi.fn(() => ['译文']);
     const log = vi.fn();
-    const backend = new OpenAiSegmentBackend(
+    const backend = new LlmSegmentBackend(
       segmentConfig({
-        profile: {
-          id: 'openai-responses',
-          values: { reasoning_effort: 'high' },
-        },
+        profile: 'openai-responses',
+        reasoningEffort: 'high',
         promptBuilder: { build, parseAnswer },
         log,
       }),
@@ -155,7 +153,7 @@ describe('OpenAiTranslator', () => {
 
   it('解析失败保留原始异常并归类为 lines', async () => {
     const error = new Error('无法解析编号');
-    const backend = new OpenAiSegmentBackend(
+    const backend = new LlmSegmentBackend(
       segmentConfig({
         promptBuilder: {
           build: () => [],
@@ -175,7 +173,7 @@ describe('OpenAiTranslator', () => {
     vi.mocked(client.createPiAiCompletion).mockResolvedValue({ text: '译文' });
     const translator = createTranslator();
     const fallback = vi
-      .spyOn(OpenAiSegmentBackend.prototype, 'fallback')
+      .spyOn(LlmSegmentBackend.prototype, 'fallback')
       .mockResolvedValue(['译文']);
     await expect(
       translator.translate({ lines: ['原文'] }, execution()),
@@ -191,7 +189,7 @@ describe('OpenAiTranslator', () => {
       new TranslationRejected('request', 'temporary failure'),
     );
     const translator = createTranslator();
-    const fallback = vi.spyOn(OpenAiSegmentBackend.prototype, 'fallback');
+    const fallback = vi.spyOn(LlmSegmentBackend.prototype, 'fallback');
     await expect(
       translator.translate({ lines: ['原文'] }, execution()),
     ).resolves.toEqual(['译文']);
