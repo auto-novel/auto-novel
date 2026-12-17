@@ -5,7 +5,7 @@ import { addWorkspaceJob } from '../src/stores/workspaceJob';
 
 describe('addWorkspaceJob', () => {
   it('adds a new job when no task conflicts', () => {
-    const jobs: TranslateJob[] = [];
+    const jobs: TranslateJobRecord[] = [];
     const job: TranslateJob = {
       task: 'web/provider/novel?level=normal',
       description: 'Novel',
@@ -17,7 +17,7 @@ describe('addWorkspaceJob', () => {
   });
 
   it('rejects a duplicate unfinished job', () => {
-    const jobs: TranslateJob[] = [
+    const jobs: TranslateJobRecord[] = [
       {
         task: 'web/provider/novel?level=normal',
         description: 'Existing',

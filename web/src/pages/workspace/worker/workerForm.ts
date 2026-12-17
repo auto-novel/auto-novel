@@ -1,11 +1,14 @@
 import type { FormError } from '@nuxt/ui';
 
-export interface GptWorkerFormState {
+interface WorkerFormState {
   id: string;
-  model: string;
   endpoint: string;
-  key: string;
   concurrency: number;
+}
+
+export interface GptWorkerFormState extends WorkerFormState {
+  model: string;
+  key: string;
 }
 
 export interface GptWorkerBatchFormState {
@@ -33,19 +36,14 @@ function validateEndpoint(endpoint: string): FormError[] {
   return [{ name: 'endpoint', message: 'API端点不合法' }];
 }
 
-export function validateGptWorker(
-  state: GptWorkerFormState,
+export function validateWorker(
+  state: WorkerFormState,
   otherWorkers: readonly { id: string }[],
 ): FormError[] {
   const errors = validateEndpoint(state.endpoint);
-  for (const [name, label] of [
-    ['id', '名字'],
-    ['model', '模型'],
-    ['key', 'Key'],
-  ] as const) {
-    if (!state[name].trim()) errors.push({ name, message: `${label}不能为空` });
-  }
-  if (otherWorkers.some((worker) => worker.id === state.id)) {
+  const id = state.id.trim();
+  if (!id) errors.push({ name: 'id', message: '名字不能为空' });
+  else if (otherWorkers.some((worker) => worker.id === id)) {
     errors.push({ name: 'id', message: '名字不能重复' });
   }
   if (
@@ -55,6 +53,17 @@ export function validateGptWorker(
   ) {
     errors.push({ name: 'concurrency', message: '并发数需为 1~100 的整数' });
   }
+  return errors;
+}
+
+export function validateGptWorker(
+  state: GptWorkerFormState,
+  otherWorkers: readonly { id: string }[],
+): FormError[] {
+  const errors = validateWorker(state, otherWorkers);
+  if (!state.model.trim())
+    errors.push({ name: 'model', message: '模型不能为空' });
+  if (!state.key.trim()) errors.push({ name: 'key', message: 'Key不能为空' });
   return errors;
 }
 

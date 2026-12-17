@@ -106,9 +106,7 @@ export async function runTranslationTask(
       }
     }
     signal.throwIfAborted();
-    return state.units.every((unit) => unit.status === 'done')
-      ? 'complete'
-      : 'uncomplete';
+    return state.complete ? 'complete' : 'uncomplete';
   } catch (error) {
     if (
       signal.aborted ||

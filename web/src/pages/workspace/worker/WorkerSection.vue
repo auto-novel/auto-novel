@@ -9,7 +9,11 @@ import {
 } from '@vicons/material';
 import { VueDraggable } from 'vue-draggable-plus';
 import { useWorkspaceStore } from '@/stores';
-import type { WorkspaceTranslatorId } from '@/model/Translator';
+import type {
+  GptWorker,
+  SakuraWorker,
+  WorkspaceTranslatorId,
+} from '@/model/Translator';
 import WorkspaceActionButton from '../WorkspaceActionButton.vue';
 import GptWorkerDialog from './GptWorkerDialog.vue';
 import SakuraWorkerDialog from './SakuraWorkerDialog.vue';
@@ -29,10 +33,13 @@ const emit = defineEmits<{
 }>();
 
 const showWorkerDialog = ref(false);
+const editingWorker = shallowRef<GptWorker | SakuraWorker>();
+function openWorkerDialog(worker?: GptWorker | SakuraWorker) {
+  editingWorker.value = worker;
+  showWorkerDialog.value = true;
+}
 const isSakura = computed(() => props.translatorId === 'sakura');
-const workerStore = useWorkspaceStore(
-  isSakura.value ? 'sakura' : 'gpt-pipeline',
-);
+const workerStore = useWorkspaceStore(props.translatorId);
 const workers = computed({
   get: () => workerStore.ref.value.workers,
   set: (workers) => {
@@ -90,7 +97,7 @@ const hasStoppedWorkers = computed(() =>
       <WorkspaceActionButton
         label="添加"
         :icon="PlusOutlined"
-        @action="showWorkerDialog = true"
+        @action="openWorkerDialog()"
       />
       <UDropdownMenu
         v-if="workers.length"
@@ -138,6 +145,7 @@ const hasStoppedWorkers = computed(() =>
         :running="!!workerStates.get(w.id)?.running"
         @start="emit('start', $event)"
         @stop="emit('stop', $event)"
+        @edit="openWorkerDialog(w)"
         @delete="workerStore.deleteWorker"
       />
     </li>
@@ -152,6 +160,16 @@ const hasStoppedWorkers = computed(() =>
     danger
     @confirm="clearCache"
   />
-  <SakuraWorkerDialog v-if="isSakura" v-model:show="showWorkerDialog" />
-  <GptWorkerDialog v-else v-model:show="showWorkerDialog" />
+  <SakuraWorkerDialog
+    v-if="isSakura"
+    v-model:show="showWorkerDialog"
+    :worker="editingWorker"
+  />
+  <GptWorkerDialog
+    v-else
+    v-model:show="showWorkerDialog"
+    :worker="
+      editingWorker && 'key' in editingWorker ? editingWorker : undefined
+    "
+  />
 </template>

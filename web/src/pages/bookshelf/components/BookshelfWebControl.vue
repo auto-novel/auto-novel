@@ -123,10 +123,7 @@ const queueJobs = (type: 'gpt' | 'sakura') => {
       description: titleJp,
       createAt: Date.now(),
     };
-    const success = workspace.addJob(job);
-    if (success && shouldTopJob.value) {
-      workspace.topJob(job);
-    }
+    const success = workspace.addJob(job, shouldTopJob.value);
     if (!success) {
       failed += 1;
     }

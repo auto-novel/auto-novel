@@ -128,10 +128,10 @@ const submitJob = (id: 'gpt' | 'sakura') => {
     description: titleZh ?? titleJp,
     createAt: Date.now(),
   };
-  const success = workspace.addJob(job);
-  if (success && (setting.value.autoTopJobWhenAddTask || shouldTopJob.value)) {
-    workspace.topJob(job);
-  }
+  const success = workspace.addJob(
+    job,
+    setting.value.autoTopJobWhenAddTask || shouldTopJob.value,
+  );
   const { type, text } = summarizeQueueResults([success]);
   Toast[type](text);
 };

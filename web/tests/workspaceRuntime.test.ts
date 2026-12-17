@@ -168,6 +168,37 @@ it.each(['sakura', 'gpt'] as const)(
   },
 );
 
+describe('worker synchronization', () => {
+  it('ignores a late startup after another tab deletes the worker', async () => {
+    const local = task('local');
+    const { runtime, store } = setup({ local });
+    const starting = runtime.startWorker('trusted');
+    store.ref.value.workers = [];
+    await starting;
+    expect(runtime.workerStates.value.size).toBe(0);
+    expect(local.initialize).not.toHaveBeenCalled();
+  });
+
+  it('preserves unchanged IDs and stops renamed workers during translation', async () => {
+    const local = task('local');
+    const pending = deferred<string[]>();
+    const translate = vi
+      .fn<Translator['translate']>()
+      .mockReturnValue(pending.promise);
+    mocks.translate = translate;
+    const { runtime, store } = setup({ local });
+    await runtime.startWorker('trusted');
+    await vi.waitFor(() => expect(translate).toHaveBeenCalledOnce());
+    const signal = translate.mock.calls[0][1].signal;
+    store.ref.value.workers = [{ id: 'trusted', trusted: true }];
+    expect(signal.aborted).toBe(false);
+    store.ref.value.workers = [{ id: 'renamed', trusted: true }];
+    expect(signal.aborted).toBe(true);
+    expect(runtime.workerStates.value.size).toBe(0);
+    pending.resolve(['迟到译文']);
+  });
+});
+
 describe('task disposal and replacement', () => {
   it('cancels initialization on disposal without loading the next task', async () => {
     const first = task('local');
@@ -183,7 +214,7 @@ describe('task disposal and replacement', () => {
     pending.resolve();
     await pending.promise;
     expect(next.initialize).not.toHaveBeenCalled();
-    expect(runtime.taskStates.value.size).toBe(0);
+    expect(runtime.taskViews.value.size).toBe(0);
   });
 
   it('synchronously cancels deleted input and ignores its late source', async () => {
@@ -202,7 +233,7 @@ describe('task disposal and replacement', () => {
     await pending.promise;
     await Promise.resolve();
     expect(old.chapterSave).not.toHaveBeenCalled();
-    expect(runtime.taskStates.value.has('old')).toBe(false);
+    expect(runtime.taskViews.value.has('old')).toBe(false);
   });
 
   it('preserves snapshots across sorting but never saves translation from a replaced version', async () => {
@@ -218,12 +249,12 @@ describe('task disposal and replacement', () => {
     await runtime.startWorker('trusted');
     await vi.waitFor(() => expect(mocks.translate).toHaveBeenCalledOnce());
     const signal = old.prepareUnit.mock.calls[0][1].signal;
-    const state = runtime.taskStates.value.get('old');
+    const state = runtime.taskViews.value.get('old')?.state;
     store.ref.value.jobs = store.ref.value.jobs
       .map((job) => ({ ...job }))
       .reverse();
     expect(signal.aborted).toBe(false);
-    expect(runtime.taskStates.value.get('old')).toBe(state);
+    expect(runtime.taskViews.value.get('old')?.state).toBe(state);
     mocks.tasks.set('old', replacement);
     store.ref.value.jobs.find((job) => job.task === 'old')!.createAt = 2;
     expect(signal.aborted).toBe(true);
@@ -266,12 +297,12 @@ describe('save settlement', () => {
       if (action === 'stop') {
         await vi.waitFor(() =>
           expect(
-            runtime.taskStates.value.get('local')?.chapters[0].status,
+            runtime.taskViews.value.get('local')?.state?.chapters[0].status,
           ).toBe('pending'),
         );
         expect(store.ref.value.jobs[0]).not.toHaveProperty('finishAt');
       } else {
-        expect(runtime.taskStates.value.has('local')).toBe(false);
+        expect(runtime.taskViews.value.has('local')).toBe(false);
       }
     },
   );
@@ -385,9 +416,9 @@ describe('whole-chapter trusted scheduling', () => {
     await runtime.startWorker('untrusted');
     runtime.stopWorker('trusted');
     await vi.waitFor(() => expect(local.chapterSave).toHaveBeenCalledOnce());
-    expect(runtime.taskStates.value.get('remote')?.chapters[0].status).toBe(
-      'pending',
-    );
+    expect(
+      runtime.taskViews.value.get('remote')?.state?.chapters[0].status,
+    ).toBe('pending');
     await runtime.startWorker('trusted');
     await vi.waitFor(() => expect(remote.chapterSave).toHaveBeenCalledOnce());
     pending.resolve(lateSource(remote.chapterSave));
@@ -411,9 +442,9 @@ describe('whole-chapter trusted scheduling', () => {
     runtime.stopWorker('trusted');
     pending.resolve(['迟到译文']);
     await vi.waitFor(() =>
-      expect(runtime.taskStates.value.get('remote')?.metadataUnit?.status).toBe(
-        'pending',
-      ),
+      expect(
+        runtime.taskViews.value.get('remote')?.state?.metadataUnit?.status,
+      ).toBe('pending'),
     );
     expect(remote.metadataSave).not.toHaveBeenCalled();
     expect(store.ref.value.jobs[0]).not.toHaveProperty('finishAt');
@@ -437,9 +468,9 @@ describe('timeouts and retry', () => {
     const { runtime } = setup({ local });
     await runtime.startWorker('trusted');
     await vi.waitFor(() =>
-      expect(runtime.taskStates.value.get('local')?.chapters[0].status).toBe(
-        'error',
-      ),
+      expect(
+        runtime.taskViews.value.get('local')?.state?.chapters[0].status,
+      ).toBe('error'),
     );
     expect(mocks.translate).toHaveBeenCalledOnce();
     expect(local.chapterSave).not.toHaveBeenCalled();
@@ -461,9 +492,9 @@ describe('timeouts and retry', () => {
     expect(blocked.prepareUnit).toHaveBeenCalledOnce();
     expect(healthy.prepareUnit).not.toHaveBeenCalled();
     await vi.advanceTimersByTimeAsync(120_000);
-    expect(runtime.taskStates.value.get('blocked')?.chapters[0].status).toBe(
-      'error',
-    );
+    expect(
+      runtime.taskViews.value.get('blocked')?.state?.chapters[0].status,
+    ).toBe('error');
     expect(blocked.prepareUnit.mock.calls[0][1].signal.aborted).toBe(true);
     expect(healthy.chapterSave).toHaveBeenCalledOnce();
     expect(store.ref.value.jobs[1]).toHaveProperty('finishAt');
@@ -484,9 +515,9 @@ describe('timeouts and retry', () => {
     await vi.waitFor(() => expect(next.chapterSave).toHaveBeenCalledOnce());
     expect(web.chapterSave).toHaveBeenCalledOnce();
     expect(web.metadataSave).not.toHaveBeenCalled();
-    expect(runtime.taskStates.value.get('web')?.metadataUnit?.status).toBe(
-      'error',
-    );
+    expect(
+      runtime.taskViews.value.get('web')?.state?.metadataUnit?.status,
+    ).toBe('error');
     expect(store.ref.value.jobs[0]).not.toHaveProperty('finishAt');
     mocks.translate = vi
       .fn<Translator['translate']>()
@@ -510,7 +541,9 @@ describe('timeouts and retry', () => {
     const { runtime } = setup({ blocked, next });
     await runtime.startWorker('trusted');
     await vi.advanceTimersByTimeAsync(120_000);
-    expect(runtime.taskErrors.value.get('blocked')).toContain('超时');
+    expect(
+      runtime.taskViews.value.get('blocked')?.initializationError,
+    ).toContain('超时');
     expect(next.chapterSave).toHaveBeenCalledOnce();
     pending.resolve();
     await vi.advanceTimersByTimeAsync(0);
@@ -524,10 +557,14 @@ describe('timeouts and retry', () => {
     const { runtime } = setup({ failed });
     await runtime.startWorker('trusted');
     await vi.waitFor(() =>
-      expect(runtime.taskErrors.value.get('failed')).toBe('目录加载失败'),
+      expect(runtime.taskViews.value.get('failed')?.initializationError).toBe(
+        '目录加载失败',
+      ),
     );
     runtime.retryTask('failed');
     await vi.waitFor(() => expect(failed.chapterSave).toHaveBeenCalledOnce());
-    expect(runtime.taskErrors.value.has('failed')).toBe(false);
+    expect(
+      runtime.taskViews.value.get('failed')?.initializationError,
+    ).toBeUndefined();
   });
 });

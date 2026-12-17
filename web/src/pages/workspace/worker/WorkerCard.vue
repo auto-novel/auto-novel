@@ -10,12 +10,10 @@ import {
   TranslateOutlined,
 } from '@vicons/material';
 import WorkspaceActionButton from '../WorkspaceActionButton.vue';
-import GptWorkerDialog from './GptWorkerDialog.vue';
 import TrialTranslationDialog from './TrialTranslationDialog.vue';
-import SakuraWorkerDialog from './SakuraWorkerDialog.vue';
 import { createTranslator } from '@auto-novel/translator';
 import type {
-  GptPipelineWorker,
+  GptWorker,
   SakuraWorker,
   WorkspaceTranslatorId,
 } from '@/model/Translator';
@@ -23,7 +21,7 @@ import { toTranslatorConfig } from '@/model/Translator';
 
 const props = defineProps<{
   translatorId: WorkspaceTranslatorId;
-  worker: GptPipelineWorker | SakuraWorker;
+  worker: GptWorker | SakuraWorker;
   running: boolean;
 }>();
 
@@ -31,21 +29,15 @@ const emit = defineEmits<{
   start: [workerId: string];
   stop: [workerId: string];
   delete: [workerId: string];
+  edit: [];
 }>();
 
-const showEditDialog = ref(false);
 const showInteractiveDialog = ref(false);
-const editDialogMounted = ref(false);
 const interactiveDialogMounted = ref(false);
 const statusBadgeClass = [
   'ml-1 inline-flex h-4 cursor-default items-center rounded-xs px-1.75',
   'leading-none whitespace-nowrap tabular-nums',
 ];
-
-function openEditDialog() {
-  editDialogMounted.value = true;
-  showEditDialog.value = true;
-}
 
 function openInteractiveDialog() {
   interactiveDialogMounted.value = true;
@@ -99,8 +91,8 @@ const testWorker = async () => {
         <span class="text-xs/[1.6] text-muted">
           <span class="pl-0.5">
             <template v-if="translatorId === 'gpt'">
-              {{ (worker as GptPipelineWorker).model }}[{{
-                (worker as GptPipelineWorker).key.slice(-4)
+              {{ (worker as GptWorker).model }}[{{
+                (worker as GptWorker).key.slice(-4)
               }}]@
             </template>
             {{ worker.endpoint }}
@@ -152,7 +144,7 @@ const testWorker = async () => {
           :icon="SettingsOutlined"
           :disabled="running"
           icon-only
-          @action="openEditDialog"
+          @action="emit('edit')"
         />
         <WorkspaceActionButton
           label="删除"
@@ -167,16 +159,6 @@ const testWorker = async () => {
     </div>
   </div>
 
-  <GptWorkerDialog
-    v-if="editDialogMounted && translatorId === 'gpt'"
-    v-model:show="showEditDialog"
-    :worker="worker as GptPipelineWorker"
-  />
-  <SakuraWorkerDialog
-    v-else-if="editDialogMounted"
-    v-model:show="showEditDialog"
-    :worker="worker"
-  />
   <TrialTranslationDialog
     v-if="interactiveDialogMounted"
     v-model:show="showInteractiveDialog"

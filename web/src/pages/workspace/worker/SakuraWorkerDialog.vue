@@ -1,7 +1,8 @@
 <script lang="ts" setup>
 import { Toast } from '@novelia/web-kit';
-import type { Form, FormError, FormSchema } from '@nuxt/ui';
+import type { Form, FormSchema } from '@nuxt/ui';
 
+import { validateWorker } from './workerForm';
 import type { SakuraWorker } from '@/model/Translator';
 import { useSakuraWorkspaceStore } from '@/stores';
 
@@ -30,64 +31,27 @@ watch(
     if (show) formValue.value = initFormValue();
   },
 );
-const validate = (): FormError[] => {
-  const errors: FormError[] = [];
-  const { id, endpoint } = formValue.value;
-  if (id.trim().length === 0) {
-    errors.push({ name: 'id', message: '名字不能为空' });
-  }
-  if (
-    workspaceRef.value.workers.some(
-      (worker) => worker.id !== props.worker?.id && worker.id === id,
-    )
-  ) {
-    errors.push({ name: 'id', message: '名字不能重复' });
-  }
-  if (endpoint.trim().length === 0) {
-    errors.push({ name: 'endpoint', message: 'API端点不能为空' });
-  }
-  try {
-    const url = new URL(endpoint);
-    if (url.protocol !== 'http:' && url.protocol !== 'https:') {
-      errors.push({ name: 'endpoint', message: 'API端点不合法' });
-    }
-  } catch {
-    errors.push({ name: 'endpoint', message: 'API端点不合法' });
-  }
-  return errors;
-};
+const validate = () =>
+  validateWorker(
+    formValue.value,
+    workspaceRef.value.workers.filter(
+      (worker) => worker.id !== props.worker?.id,
+    ),
+  );
 
-const buildWorker = () => {
-  const worker = { ...formValue.value };
-  worker.id = worker.id.trim();
-  worker.endpoint = worker.endpoint.trim();
-  return worker;
-};
-
-const submit = async () => {
+async function save(keepOpen: boolean) {
   if (!(await formRef.value?.validate({ silent: true }))) return;
-  const worker = buildWorker();
-
-  if (props.worker === undefined) {
+  const { id, endpoint, concurrency } = formValue.value;
+  const worker = { id: id.trim(), endpoint: endpoint.trim(), concurrency };
+  if (!props.worker) {
     workspace.addWorker(worker);
-    Toast.success(`已添加翻译器「${worker.id}」`);
-    emit('update:show', false);
-  } else {
-    const index = workspaceRef.value.workers.findIndex(
-      ({ id }) => id === props.worker?.id,
-    );
-    workspaceRef.value.workers[index] = worker;
-    Toast.success(`已更新翻译器「${worker.id}」`);
-    emit('update:show', false);
+  } else if (!workspace.updateWorker(props.worker.id, worker)) {
+    Toast.warning('翻译器已不存在或名字重复，请重新确认');
+    return;
   }
-};
-
-const submitAndContinue = async () => {
-  if (!(await formRef.value?.validate({ silent: true }))) return;
-  const worker = buildWorker();
-  workspace.addWorker(worker);
-  Toast.success(`已添加翻译器「${worker.id}」`);
-};
+  Toast.success(`已${verb.value}翻译器「${worker.id}」`);
+  if (!keepOpen) emit('update:show', false);
+}
 
 const verb = computed(() => (props.worker === undefined ? '添加' : '更新'));
 </script>
@@ -165,12 +129,21 @@ const verb = computed(() => (props.worker === undefined ? '添加' : '更新'));
     </template>
     <template #footer>
       <div class="flex flex-wrap gap-3" v-if="props.worker === undefined">
-        <ActionButton :action="submitAndContinue">添加并继续</ActionButton>
-        <ActionButton color="primary" :action="submit" variant="solid">
+        <ActionButton :action="() => save(true)">添加并继续</ActionButton>
+        <ActionButton
+          color="primary"
+          :action="() => save(false)"
+          variant="solid"
+        >
           添加
         </ActionButton>
       </div>
-      <ActionButton v-else color="primary" :action="submit" variant="solid">
+      <ActionButton
+        v-else
+        color="primary"
+        :action="() => save(false)"
+        variant="solid"
+      >
         更新
       </ActionButton>
     </template>

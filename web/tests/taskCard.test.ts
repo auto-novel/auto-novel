@@ -46,7 +46,7 @@ describe('TaskCard', () => {
       const wrapper = mount(TaskCard, {
         props: {
           job: { task: 'local/volume', description: '小说', createAt: 1 },
-          taskState,
+          view: { state: taskState },
           canMoveTop: false,
           canMoveBottom: false,
         },

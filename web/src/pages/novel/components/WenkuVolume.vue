@@ -66,12 +66,9 @@ const submitJob = (id: 'gpt' | 'sakura') => {
     description: volume.volumeId,
     createAt: Date.now(),
   };
-  const success = workspace.addJob(job);
+  const success = workspace.addJob(job, shouldTopJob.value);
   if (success) {
     Toast.success('排队成功');
-    if (shouldTopJob.value) {
-      workspace.topJob(job);
-    }
   } else {
     Toast.error('排队失败：翻译任务已经存在');
   }

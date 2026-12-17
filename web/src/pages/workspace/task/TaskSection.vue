@@ -6,22 +6,21 @@ import {
   MoreVertOutlined,
   RefreshOutlined,
 } from '@vicons/material';
-import type { TaskState } from '@/domain/translator';
-import type { TranslateJob } from '@/model/Translator';
+import type { TaskViewState } from './taskView';
+import type { TranslateJobRecord } from '@/model/Translator';
 import WorkspaceActionButton from '../WorkspaceActionButton.vue';
 import TaskCard from './TaskCard.vue';
 
 const props = defineProps<{
-  jobs: TranslateJob[];
-  taskStates: ReadonlyMap<string, TaskState>;
-  taskErrors: ReadonlyMap<string, string>;
+  jobs: TranslateJobRecord[];
+  taskViews: ReadonlyMap<string, TaskViewState>;
 }>();
 
 const emit = defineEmits<{
   delete: [task: string];
+  deleteJobs: [mode: 'completed' | 'all'];
   retry: [task?: string];
-  top: [task: string];
-  bottom: [task: string];
+  move: [task: string, direction: 'top' | 'bottom'];
 }>();
 
 const movedTask = ref<string | null>(null);
@@ -36,8 +35,7 @@ function moveTask(task: string, direction: 'top' | 'bottom') {
     return;
   }
 
-  if (direction === 'top') emit('top', task);
-  else emit('bottom', task);
+  emit('move', task, direction);
 
   movedTask.value = task;
   clearTimeout(highlightTimer);
@@ -49,23 +47,21 @@ function moveTask(task: string, direction: 'top' | 'bottom') {
 onBeforeUnmount(() => clearTimeout(highlightTimer));
 
 const deleteMode = ref<'completed' | 'all' | null>(null);
-const completedJobs = computed(() => props.jobs.filter((job) => job.finishAt));
-const deleteTargets = computed(() =>
-  deleteMode.value === 'completed' ? completedJobs.value : props.jobs,
+const completedCount = computed(() =>
+  props.jobs.reduce((count, job) => (job.finishAt ? count + 1 : count), 0),
 );
 
 function deleteJobs() {
-  for (const job of deleteTargets.value) emit('delete', job.task);
+  if (deleteMode.value) emit('deleteJobs', deleteMode.value);
   deleteMode.value = null;
 }
 
-const hasFailedTasks = computed(() =>
-  props.jobs.some(
-    (job) =>
-      props.taskStates.get(job.task)?.hasFailedUnits() ||
-      props.taskErrors.has(job.task),
-  ),
-);
+const hasFailedTasks = computed(() => {
+  for (const view of props.taskViews.values()) {
+    if (view.initializationError || view.state?.hasFailedUnits()) return true;
+  }
+  return false;
+});
 </script>
 
 <template>
@@ -88,7 +84,7 @@ const hasFailedTasks = computed(() =>
         v-if="jobs.length"
         label="清理已完成"
         :icon="DeleteOutlineOutlined"
-        :disabled="!completedJobs.length"
+        :disabled="!completedCount"
         @action="deleteMode = 'completed'"
       />
       <UDropdownMenu
@@ -123,14 +119,12 @@ const hasFailedTasks = computed(() =>
     >
       <TaskCard
         :job="job"
-        :task-state="taskStates.get(job.task)"
-        :error="taskErrors.get(job.task)"
+        :view="taskViews.get(job.task)"
         :can-move-top="index > 0"
         :can-move-bottom="index < jobs.length - 1"
         @delete="emit('delete', $event)"
         @retry="emit('retry', $event)"
-        @top="moveTask($event, 'top')"
-        @bottom="moveTask($event, 'bottom')"
+        @move="moveTask"
       />
     </div>
   </TransitionGroup>
@@ -140,8 +134,8 @@ const hasFailedTasks = computed(() =>
     :title="deleteMode === 'completed' ? '清理已完成任务' : '清空队列'"
     :description="
       deleteMode === 'completed'
-        ? `确定删除 ${deleteTargets.length} 个已完成任务吗？`
-        : `确定清空队列中的 ${deleteTargets.length} 个任务吗？正在执行章节翻译的任务将保留。`
+        ? `确定删除 ${completedCount} 个已完成任务吗？`
+        : `确定清空队列中的 ${jobs.length} 个任务吗？正在翻译或保存的任务将保留。`
     "
     :confirm-label="deleteMode === 'completed' ? '清理' : '清空'"
     danger

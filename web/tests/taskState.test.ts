@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vite-plus/test';
+import { computed, isReadonly, reactive } from 'vue';
 
 import {
   TaskState,
@@ -22,6 +23,36 @@ describe('TaskState initialization', () => {
   const metadataUnit = Object.freeze({
     kind: 'metadata' as const,
     title: '小说信息',
+  });
+
+  it('exposes read-only views that follow status changes and retries', () => {
+    const state = reactive(new TaskState());
+    state.initialize([chapter], metadataUnit);
+    const current = computed(() => state.chapters[0].status);
+    expect(current.value).toBe('pending');
+    for (const view of [
+      state.chapters,
+      state.units,
+      state.chapters[0],
+      state.metadataUnit,
+      state.getUnit('1'),
+      state.nextPendingUnit(),
+      state.translating,
+      state.unitDetails,
+    ]) {
+      expect(isReadonly(view)).toBe(true);
+    }
+
+    state.updateStatus(state.metadataUnit!.chapterId, 'done');
+    state.updateStatus('1', 'error');
+    expect(current.value).toBe('error');
+    expect(isReadonly(state.visibleUnits[0])).toBe(true);
+    expect(state.nextPendingUnit()).toBeUndefined();
+    state.resetFailedUnits();
+    expect(state.nextPendingUnit()).toBe(state.chapters[0]);
+    state.updateStatus('1', 'done');
+    expect(current.value).toBe('done');
+    expect(state.complete).toBe(true);
   });
 
   it('initializes chapters and metadata together and resets stale segment state', () => {

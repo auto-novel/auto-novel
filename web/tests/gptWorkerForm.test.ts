@@ -3,7 +3,8 @@ import { describe, expect, it } from 'vite-plus/test';
 import {
   validateGptWorker,
   validateGptWorkerBatch,
-} from '../src/pages/workspace/worker/gptWorkerForm';
+  validateWorker,
+} from '../src/pages/workspace/worker/workerForm';
 
 const worker = {
   id: 'worker',
@@ -14,6 +15,14 @@ const worker = {
 };
 
 describe('GPT worker validation', () => {
+  it('checks the saved name and reports a blank endpoint only once', () => {
+    expect(
+      validateWorker({ ...worker, id: ' worker ', endpoint: ' ' }, [worker]),
+    ).toEqual([
+      { name: 'endpoint', message: 'API端点不能为空' },
+      { name: 'id', message: '名字不能重复' },
+    ]);
+  });
   it('keeps required, unique-name, endpoint and integer concurrency checks', () => {
     expect(validateGptWorker(worker, [])).toEqual([]);
     expect(

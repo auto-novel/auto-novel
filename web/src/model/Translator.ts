@@ -18,10 +18,6 @@ export interface GptWorker {
   endpoint: string;
   model: string;
   key: string;
-  concurrency?: number;
-}
-
-export interface GptPipelineWorker extends GptWorker {
   concurrency: number;
   profile?: LlmProfileId;
   reasoningEffort?: ReasoningEffort;
@@ -31,7 +27,7 @@ export interface GptPipelineWorker extends GptWorker {
 export type TranslatorPresetId = 'general' | ChapterPresetId;
 
 /** 只在读取旧工作区时展开 profile.values，具体强度由翻译器校验。 */
-export function migrateGptProfile(worker: GptPipelineWorker) {
+export function migrateGptProfile(worker: GptWorker) {
   const legacy: unknown = worker.profile;
   if (!legacy || typeof legacy !== 'object' || !('id' in legacy)) return;
   const { id, values } = legacy as {
@@ -55,7 +51,7 @@ export interface SakuraWorker {
 /** 将工作区配置转换为 package 配置，不负责创建或探测翻译器。 */
 export function toTranslatorConfig(
   translatorId: WorkspaceTranslatorId,
-  worker: GptPipelineWorker | SakuraWorker,
+  worker: GptWorker | SakuraWorker,
 ): TranslatorConfig {
   if (translatorId === 'sakura') {
     return {
@@ -66,7 +62,7 @@ export function toTranslatorConfig(
       prevSegLength: 500,
     };
   }
-  const gpt = worker as GptPipelineWorker;
+  const gpt = worker as GptWorker;
   const preset = findChapterPresetGroup(gpt.preset);
   if (preset) {
     return {
@@ -103,11 +99,6 @@ export type TranslateJobRecord = TranslateJob & {
     total: number;
   };
 };
-
-export namespace TranslateJob {
-  export const isFinished = (job: TranslateJobRecord) =>
-    job.progress !== undefined && job.progress.finished >= job.progress.total;
-}
 
 export interface WebTranslateTask {
   titleJp: string;

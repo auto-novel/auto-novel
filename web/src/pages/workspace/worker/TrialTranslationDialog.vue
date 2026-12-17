@@ -9,7 +9,7 @@ import { downloadFile } from '@/util';
 
 import type { Glossary } from '@/model/Glossary';
 import type {
-  GptPipelineWorker,
+  GptWorker,
   SakuraWorker,
   WorkspaceTranslatorId,
 } from '@/model/Translator';
@@ -18,7 +18,7 @@ import { toTranslatorConfig } from '@/model/Translator';
 const props = defineProps<{
   show: boolean;
   translatorId: WorkspaceTranslatorId;
-  worker: GptPipelineWorker | SakuraWorker;
+  worker: GptWorker | SakuraWorker;
   running: boolean;
 }>();
 
@@ -34,7 +34,7 @@ const workerMeta = computed(() => {
   if (isSakura.value) {
     return `Sakura · ${(props.worker as SakuraWorker).endpoint}`;
   }
-  const worker = props.worker as GptPipelineWorker;
+  const worker = props.worker as GptWorker;
   return `GPT · ${worker.model}@${worker.endpoint}`;
 });
 

@@ -1,22 +1,20 @@
-import type { TranslateJob } from '@/model/Translator';
+import type { TranslateJob, TranslateJobRecord } from '@/model/Translator';
 
-export const addWorkspaceJob = (jobs: TranslateJob[], job: TranslateJob) => {
-  const conflictJobIndex = jobs.findIndex((it) => it.task === job.task);
-  if (conflictJobIndex === -1) {
-    jobs.push(job);
-    return true;
-  }
+export const addWorkspaceJob = (
+  jobs: TranslateJobRecord[],
+  job: TranslateJob,
+  shouldTop = false,
+) => {
+  const index = jobs.findIndex((it) => it.task === job.task);
+  if (index >= 0 && jobs[index].finishAt === undefined) return false;
 
-  const conflictJob = jobs[conflictJobIndex];
-  if (conflictJob.finishAt === undefined) {
-    return false;
-  }
-
-  jobs[conflictJobIndex] = {
-    task: job.task,
-    description: job.description,
-    createAt: job.createAt,
-  };
+  const { task, description, createAt } = job;
+  const fresh = { task, description, createAt };
+  if (shouldTop) {
+    if (index >= 0) jobs.splice(index, 1);
+    jobs.unshift(fresh);
+  } else if (index >= 0) jobs[index] = fresh;
+  else jobs.push(fresh);
   return true;
 };
 

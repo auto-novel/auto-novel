@@ -35,15 +35,15 @@ const phaseLabels = {
 };
 
 const chapters = computed(() =>
-  (props.taskState?.units ?? []).map((ch) => {
+  (props.taskState?.visibleUnits ?? []).map((ch) => {
     const state = props.taskState?.unitDetails.get(ch.chapterId);
     const phase = state?.phase ?? 'queued';
-    // 展示分区独立于原始任务状态；翻译单元需在分段准备好后显示。
-    let region: GroupStatus | undefined;
-    if (props.taskState?.isPausedUnit(ch)) region = 'paused';
-    else if (ch.status === 'error') region = 'error';
-    else if (ch.status === 'translating' && state?.ready)
-      region = 'translating';
+    const region: GroupStatus =
+      ch.status === 'translating'
+        ? 'translating'
+        : ch.status === 'error'
+          ? 'error'
+          : 'paused';
     return {
       ...ch,
       region,
@@ -63,7 +63,7 @@ const groups = computed(() => {
     error: [],
   };
   for (const chapter of chapters.value) {
-    if (chapter.region) byStatus[chapter.region].push(chapter);
+    byStatus[chapter.region].push(chapter);
   }
   return (['translating', 'paused', 'error'] as const).flatMap((status) => {
     const items = byStatus[status];

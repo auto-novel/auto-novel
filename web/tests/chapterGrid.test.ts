@@ -10,7 +10,7 @@ import ChapterGrid from '../src/pages/workspace/task/ChapterGrid.vue';
 enableAutoUnmount(afterEach);
 
 function createState(count = 1) {
-  const state = reactive(new TaskState());
+  const state = reactive(new TaskState()) as TaskState;
   state.initialize(
     Array.from({ length: count }, (_, i) => ({
       kind: 'chapter' as const,

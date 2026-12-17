@@ -17,17 +17,16 @@ const {
   clearLogs,
   jobs,
   clearTranslationCache,
-  taskStates,
-  taskErrors,
+  taskViews,
   workerStates,
   startWorker,
   stopWorker,
   startAllWorkers,
   stopAllWorkers,
   deleteJob,
+  deleteJobs,
   retryTask,
-  topJob,
-  bottomJob,
+  moveJob,
 } = useWorkspaceRuntime(props.translatorId);
 </script>
 
@@ -59,19 +58,18 @@ const {
     />
 
     <WorkspaceLog
-      v-if="workerStates.size > 0"
+      v-if="workerStates.size > 0 || logs.length > 0"
       :logs="logs"
       @clear="clearLogs"
     />
 
     <TaskSection
       :jobs="jobs"
-      :task-states="taskStates"
-      :task-errors="taskErrors"
+      :task-views="taskViews"
       @delete="deleteJob"
+      @delete-jobs="deleteJobs"
       @retry="retryTask"
-      @top="topJob"
-      @bottom="bottomJob"
+      @move="moveJob"
     />
   </XPage>
 

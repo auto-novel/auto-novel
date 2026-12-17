@@ -6,10 +6,10 @@ import {
   parseWorkerLines,
   validateGptWorker,
   validateGptWorkerBatch,
-} from './gptWorkerForm';
+} from './workerForm';
 
-import type { GptPipelineWorker } from '@/model/Translator';
-import { useGptPipelineWorkspaceStore } from '@/stores';
+import type { GptWorker } from '@/model/Translator';
+import { useGptWorkspaceStore } from '@/stores';
 import {
   llmProfiles,
   type LlmProfileId,
@@ -18,13 +18,13 @@ import {
 
 const props = defineProps<{
   show: boolean;
-  worker?: GptPipelineWorker;
+  worker?: GptWorker;
 }>();
 const emit = defineEmits<{
   'update:show': [boolean];
 }>();
 
-const workspace = useGptPipelineWorkspaceStore();
+const workspace = useGptWorkspaceStore();
 const workspaceRef = workspace.ref;
 // ── 编辑模式表单（单翻译器）─────────────────────────────────
 
@@ -48,7 +48,7 @@ const defaultEndpoint = (profileId: LlmProfileId) => {
 
 type EffortChoice = ReasoningEffort | 'default';
 
-const initFormValue = (worker?: GptPipelineWorker) => {
+const initFormValue = (worker?: GptWorker) => {
   const profile = llmProfiles.find(
     (p) => p.id === (worker?.profile ?? DEFAULT_PROFILE_ID),
   );
@@ -273,10 +273,10 @@ const save = () => {
       concurrency,
       ...profileForSave(),
     };
-    const index = workspaceRef.value.workers.findIndex(
-      (w) => w.id === props.worker?.id,
-    );
-    workspaceRef.value.workers[index] = worker;
+    if (!workspace.updateWorker(props.worker.id, worker)) {
+      Toast.warning('翻译器已不存在或名字重复，请重新确认');
+      return;
+    }
     Toast.success(`已更新翻译器「${worker.id}」`);
     emit('update:show', false);
   }

@@ -3,7 +3,7 @@ import { describe, expect, it } from 'vite-plus/test';
 import {
   migrateGptProfile,
   toTranslatorConfig,
-  type GptPipelineWorker,
+  type GptWorker,
 } from '../src/model/Translator';
 import { chapterPresets } from '@auto-novel/translator/metadata';
 
@@ -67,7 +67,7 @@ describe('workspace translator config', () => {
     ['__default__', undefined],
     [null, undefined],
   ])('migrates legacy effort %s once', (value, expected) => {
-    const worker: GptPipelineWorker = JSON.parse(
+    const worker: GptWorker = JSON.parse(
       JSON.stringify({
         profile: { id: 'anthropic', values: { reasoning_effort: value } },
       }),

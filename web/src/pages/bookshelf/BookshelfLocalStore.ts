@@ -178,11 +178,7 @@ export const useBookshelfLocalStore = defineStore('BookshelfLocal', {
         description: id,
         createAt: Date.now(),
       };
-      const success = workspace.addJob(job);
-      if (success && shouldTop) {
-        workspace.topJob(job);
-      }
-      return [success];
+      return [workspace.addJob(job, shouldTop)];
     },
     queueJobsToWorkspace(
       ids: string[],
@@ -209,11 +205,7 @@ export const useBookshelfLocalStore = defineStore('BookshelfLocal', {
           description: id,
           createAt: Date.now(),
         };
-        const success = workspace.addJob(job);
-        if (success && shouldTop) {
-          workspace.topJob(job);
-        }
-        if (!success) {
+        if (!workspace.addJob(job, shouldTop)) {
           failed += 1;
         }
       });
