@@ -57,6 +57,50 @@ const buildSearchLink = (tag: string) => `/wenku?query="${tag}"`;
 
 const showWebNovelsModal = ref(false);
 
+const romanNumeralRegex = /(?<![A-Za-z0-9_])[IVXLC]+(?![A-Za-z0-9_])/giu;
+
+function romanToNumber(roman: string) {
+  const romanMap: Record<string, number> = { I: 1, V: 5, X: 10, L: 50, C: 100 };
+
+  const str = roman.toUpperCase();
+
+  // 限制在 1～399
+  if (!/^(?=.+)C{0,3}(XC|XL|L?X{0,3})(IX|IV|V?I{0,3})$/.test(str)) {
+    return NaN;
+  }
+
+  let result = 0;
+
+  for (let i = 0; i < str.length; i++) {
+    const current = romanMap[str[i]];
+    const next = romanMap[str[i + 1]] || 0;
+
+    result += current < next ? -current : current;
+  }
+
+  return result;
+}
+
+function extractRomanNumber(str: string) {
+  for (const match of str.normalize('NFKC').matchAll(romanNumeralRegex)) {
+    const result = romanToNumber(match[0]);
+
+    if (!Number.isNaN(result)) {
+      return result;
+    }
+  }
+
+  return null;
+}
+
+function replaceRomanNumerals(str: string) {
+  return str.normalize('NFKC').replace(romanNumeralRegex, (match) => {
+    const result = romanToNumber(match);
+
+    return Number.isNaN(result) ? match : String(result);
+  });
+}
+
 function normalize(title: string) {
   return title
     .normalize('NFKC') // 归一化、全角转半角
@@ -69,9 +113,16 @@ function normalize(title: string) {
     .replace(/\s+/g, ''); // 去除空格
 }
 function sortJpVolumes(volumeJp: VolumeJpDto[]) {
+  const hasRoman =
+    volumeJp.filter((v) => extractRomanNumber(v.volumeId) !== null).length > 1;
+
   return volumeJp.slice().sort((a, b) => {
-    const na = normalize(a.volumeId);
-    const nb = normalize(b.volumeId);
+    const na = normalize(
+      hasRoman ? replaceRomanNumerals(a.volumeId) : a.volumeId,
+    );
+    const nb = normalize(
+      hasRoman ? replaceRomanNumerals(b.volumeId) : b.volumeId,
+    );
     return na.localeCompare(nb, 'ja', { numeric: true, sensitivity: 'base' });
   });
 }
