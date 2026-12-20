@@ -1,6 +1,7 @@
 package repository
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"fmt"
@@ -41,7 +42,7 @@ type s3ObjectRepository struct {
 	publicURL *url.URL
 }
 
-func NewObjectRepository(client *s3.Client, bucket, publicBaseURL string) (ObjectRepository, error) {
+func NewObjectRepository(client *s3.Client, bucket, publicBaseURL string) (*s3ObjectRepository, error) {
 	if client == nil || bucket == "" {
 		return nil, errors.New("object: S3 client and bucket are required")
 	}
@@ -131,4 +132,31 @@ func (r *s3ObjectRepository) PublicURL(key string) string {
 	result.Path = strings.TrimRight(result.Path, "/") + "/" + key
 	result.RawPath = ""
 	return result.String()
+}
+
+// PutImage is create-only. A previous import may have uploaded the same
+// content-addressed key before its database transaction was committed.
+func (r *s3ObjectRepository) PutImage(ctx context.Context, key, mime string, data []byte) error {
+	if !strings.HasPrefix(key, "wenku/volume-") || strings.Contains(key, "..") || !strings.HasPrefix(mime, "image/") || len(data) == 0 {
+		return errors.New("invalid volume image")
+	}
+	_, err := r.client.PutObject(ctx, &s3.PutObjectInput{
+		Bucket: aws.String(r.bucket), Key: aws.String(key), Body: bytes.NewReader(data),
+		ContentType: aws.String(mime), CacheControl: aws.String("public, max-age=31536000, immutable"), IfNoneMatch: aws.String("*"),
+	})
+	if err == nil {
+		return nil
+	}
+	var api smithy.APIError
+	if !errors.As(err, &api) || api.ErrorCode() != "PreconditionFailed" {
+		return fmt.Errorf("object.put_image: %w", err)
+	}
+	info, err := r.Stat(ctx, key)
+	if err != nil {
+		return err
+	}
+	if info.Size != int64(len(data)) || info.ContentType != mime {
+		return errors.New("existing image metadata mismatch")
+	}
+	return nil
 }

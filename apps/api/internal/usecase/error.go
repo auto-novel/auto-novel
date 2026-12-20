@@ -4,10 +4,12 @@ package usecase
 type ErrorKind string
 
 const (
-	KindInvalid          ErrorKind = "invalid"
-	KindNotFound         ErrorKind = "not_found"
-	KindConflict         ErrorKind = "conflict"
-	KindPermissionDenied ErrorKind = "permission_denied"
+	KindInvalid           ErrorKind = "invalid"
+	KindNotFound          ErrorKind = "not_found"
+	KindConflict          ErrorKind = "conflict"
+	KindPermissionDenied  ErrorKind = "permission_denied"
+	KindTooLarge          ErrorKind = "too_large"
+	KindUnsupportedFormat ErrorKind = "unsupported_format"
 )
 
 // AppError describes an expected application failure. Unknown infrastructure
@@ -33,6 +35,14 @@ func Conflict(code, message string) *AppError {
 
 func PermissionDenied(code, message string) *AppError {
 	return &AppError{Kind: KindPermissionDenied, Code: code, Message: message}
+}
+
+func TooLarge(code, message string) *AppError {
+	return &AppError{Kind: KindTooLarge, Code: code, Message: message}
+}
+
+func UnsupportedFormat(code, message string) *AppError {
+	return &AppError{Kind: KindUnsupportedFormat, Code: code, Message: message}
 }
 
 func (e *AppError) Error() string { return e.Message }

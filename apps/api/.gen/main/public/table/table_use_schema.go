@@ -11,4 +11,7 @@ package table
 // this method only once at the beginning of the program.
 func UseSchema(schema string) {
 	Banner = Banner.FromSchema(schema)
+	WenkuChapter = WenkuChapter.FromSchema(schema)
+	WenkuChapterTranslation = WenkuChapterTranslation.FromSchema(schema)
+	WenkuVolume = WenkuVolume.FromSchema(schema)
 }

@@ -27,6 +27,10 @@ func transportError(err error) error {
 		status = http.StatusConflict
 	case usecase.KindPermissionDenied:
 		status = http.StatusForbidden
+	case usecase.KindTooLarge:
+		status = http.StatusRequestEntityTooLarge
+	case usecase.KindUnsupportedFormat:
+		status = http.StatusUnsupportedMediaType
 	default:
 		return err
 	}
