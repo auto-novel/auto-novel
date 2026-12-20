@@ -19,7 +19,7 @@ import {
   type ModelMeta,
 } from './sakura-prompt';
 
-export type SakuraVersion = '0.8' | '0.9' | '0.10' | '1.0';
+export type SakuraVersion = '0.8' | '0.9' | '0.10' | '1.0' | '2.0';
 
 export type SakuraTranslatorConfig = SegmentExecutorOptions & {
   endpoint: string;
@@ -191,6 +191,7 @@ export class SakuraTranslator implements Translator {
   }
 
   private static detectVersion(id?: string): SakuraVersion {
+    if (id?.includes('v2.0')) return '2.0';
     if (id?.includes('0.8')) return '0.8';
     if (id?.includes('0.9')) return '0.9';
     if (id?.includes('0.10')) return '0.10';
