@@ -4,7 +4,10 @@ import type { SakuraVersion } from './sakura';
 
 export type ModelMeta = Readonly<Record<string, number>>;
 
-/** 同时用于审批和公示；记录及嵌套元数据均不允许外部修改。 */
+/**
+ * 同时用于审批和公示；记录及嵌套元数据均不允许外部修改。
+ * size 为 GGUF 张量总字节数，非文件大小。
+ */
 export const allowModels: Readonly<
   Record<string, { readonly repo: string; readonly meta: ModelMeta }>
 > = Object.freeze({
@@ -19,6 +22,17 @@ export const allowModels: Readonly<
       size: 8180228096,
     },
   },
+  'sakura-14b-qwen2.5-v1.0-q4km': {
+    repo: 'SakuraLLM/Sakura-14B-Qwen2.5-v1.0-GGUF',
+    meta: {
+      vocab_type: 2,
+      n_vocab: 152064,
+      n_ctx_train: 131072,
+      n_embd: 5120,
+      n_params: 14770033664,
+      size: 8982142976,
+    },
+  },
   'sakura-14b-qwen2.5-v1.0-q6k': {
     repo: 'SakuraLLM/Sakura-14B-Qwen2.5-v1.0-GGUF',
     meta: {
@@ -28,6 +42,39 @@ export const allowModels: Readonly<
       n_embd: 5120,
       n_params: 14770033664,
       size: 12118716416,
+    },
+  },
+  'sakura-14b-qwen3-v2.0beta1-iq4xs': {
+    repo: 'SakuraLLM/Sakura-14B-Qwen3-v2.0beta1-GGUF',
+    meta: {
+      vocab_type: 2,
+      n_vocab: 151936,
+      n_ctx_train: 32768,
+      n_embd: 5120,
+      n_params: 14768307200,
+      size: 8174402560,
+    },
+  },
+  'sakura-14b-qwen3-v2.0beta1-q4km': {
+    repo: 'SakuraLLM/Sakura-14B-Qwen3-v2.0beta1-GGUF',
+    meta: {
+      vocab_type: 2,
+      n_vocab: 151936,
+      n_ctx_train: 32768,
+      n_embd: 5120,
+      n_params: 14768307200,
+      size: 8995793920,
+    },
+  },
+  'sakura-14b-qwen3-v2.0beta1-q6k': {
+    repo: 'SakuraLLM/Sakura-14B-Qwen3-v2.0beta1-GGUF',
+    meta: {
+      vocab_type: 2,
+      n_vocab: 151936,
+      n_ctx_train: 32768,
+      n_embd: 5120,
+      n_params: 14768307200,
+      size: 12115978240,
     },
   },
   'sakura-14b-qwen2beta-v0.9.2-iq4xs': {
@@ -80,14 +127,18 @@ export const createSakuraPromptBuilder = (
     const text = normalizedLines.join('\n');
     const prevText = context?.previousSource ?? '';
 
-    if (version === '1.0') {
-      messages.push({
-        role: 'system',
-        content:
-          '你是一个轻小说翻译模型，可以流畅通顺地以日本轻小说的风格将日文翻译成简体中文，并联系上下文正确使用人称代词，不擅自添加原文中没有的代词。',
-      });
-      if (prevText) {
-        messages.push({ role: 'user', content: prevText });
+    if (version === '1.0' || version === '2.0') {
+      // v2.0 官方模板不含 system；前文要求原文和译文配对，当前仅有原文。
+      // https://huggingface.co/SakuraLLM/Sakura-14B-Qwen3-v2.0beta1-GGUF
+      if (version === '1.0') {
+        messages.push({
+          role: 'system',
+          content:
+            '你是一个轻小说翻译模型，可以流畅通顺地以日本轻小说的风格将日文翻译成简体中文，并联系上下文正确使用人称代词，不擅自添加原文中没有的代词。',
+        });
+        if (prevText) {
+          messages.push({ role: 'user', content: prevText });
+        }
       }
       if (Object.keys(glossary).length === 0) {
         messages.push({
