@@ -13,13 +13,13 @@ import (
 )
 
 type VolumeRepository interface {
+	ListByLegacyNovel(ctx context.Context, legacyNovelID string) ([]domain.VolumeDirectory, error)
 	Get(ctx context.Context, id int64) (*domain.Volume, error)
-	List(ctx context.Context, id int64) ([]domain.ChapterSummary, error)
-	TranslationSource(ctx context.Context, id int64) (*domain.Chapter, error)
 	Chapter(ctx context.Context, id int64, translators []string, language string) (*domain.Chapter, error)
 
 	// These operations require the caller's transaction context.
 	SaveVolume(ctx context.Context, v *domain.Volume) error
+	LinkLegacyNovel(ctx context.Context, volumeID int64, legacyNovelID string) error
 	ReplaceContent(ctx context.Context, id int64, chapters []domain.Chapter) error
 	LockChapter(ctx context.Context, id int64) (*domain.Chapter, error)
 	SaveTranslation(ctx context.Context, id int64, translation domain.Translation) error
@@ -56,21 +56,26 @@ func (r *volumeRepository) SaveVolume(ctx context.Context, v *domain.Volume) err
 	return storageError(err, "volume.SaveVolume")
 }
 
-func (r *volumeRepository) Get(ctx context.Context, id int64) (*domain.Volume, error) {
-	w, c := table.WenkuVolume, table.WenkuChapter
-	stmt := SELECT(w.AllColumns, COUNT(c.ID).AS("chapter_count")).
-		FROM(w.LEFT_JOIN(c, c.VolumeID.EQ(w.ID).AND(c.ArchivedAt.IS_NULL()))).
-		WHERE(w.ID.EQ(Int64(id))).GROUP_BY(w.ID)
-	var row struct {
-		model.WenkuVolume
-		ChapterCount int
+func (r *volumeRepository) LinkLegacyNovel(ctx context.Context, volumeID int64, legacyNovelID string) error {
+	db, err := requireTransaction(ctx, r.db)
+	if err != nil {
+		return err
 	}
+	w := table.WenkuLegacyVolume
+	_, err = w.INSERT(w.VolumeID, w.LegacyNovelID).VALUES(volumeID, legacyNovelID).ExecContext(ctx, db)
+	return storageError(err, "volume.LinkLegacyNovel")
+}
+
+func (r *volumeRepository) Get(ctx context.Context, id int64) (*domain.Volume, error) {
+	w := table.WenkuVolume
+	stmt := SELECT(w.AllColumns).FROM(w).WHERE(w.ID.EQ(Int64(id)))
+	var row model.WenkuVolume
 	if err := stmt.QueryContext(ctx, executor(ctx, r.db), &row); err != nil {
 		return nil, storageError(err, "volume.Get")
 	}
 	v := domain.Volume{
 		ID: row.ID, NovelID: row.NovelID,
-		Title: row.Title, Language: row.Language, ChapterCount: row.ChapterCount,
+		Title: row.Title, Language: row.Language,
 		ParserVersion: int(row.ParserVersion),
 		Source: domain.Source{
 			Name: row.SourceName, Path: row.SourcePath, Format: row.SourceFormat,

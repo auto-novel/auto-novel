@@ -22,31 +22,27 @@ import (
 )
 
 type volumeStub struct {
-	volume     domain.Volume
+	volume     usecase.PublishedVolume
 	chapter    domain.Chapter
 	translated domain.Translation
 	err        error
 }
 
-func (s *volumeStub) Upload(_ context.Context, name, title, language string, r io.Reader) (*domain.Volume, error) {
+func (s *volumeStub) ListByNovel(context.Context, string) ([]domain.VolumeDirectory, error) {
+	return nil, s.err
+}
+
+func (s *volumeStub) Upload(_ context.Context, input usecase.UploadVolumeInput, r io.Reader) (*usecase.PublishedVolume, error) {
+	want := usecase.UploadVolumeInput{Filename: "book.txt", Title: "本", Language: "ja", NovelID: "507f1f77bcf86cd799439011"}
 	data, err := io.ReadAll(r)
-	if err != nil || name != "book.txt" || title != "本" || language != "ja" || string(data) != "本文" {
+	if err != nil || input != want || string(data) != "本文" {
 		return nil, usecase.Invalid(usecase.CodeVolumeInvalid, "卷文件无效")
 	}
 	return &s.volume, s.err
 }
 
-func (s *volumeStub) Get(context.Context, int64) (*domain.Volume, error)     { return &s.volume, s.err }
-func (s *volumeStub) Reparse(context.Context, int64) (*domain.Volume, error) { return &s.volume, s.err }
-func (s *volumeStub) List(context.Context, int64) ([]domain.ChapterSummary, error) {
-	c := domain.ChapterSummary{ID: s.chapter.ID, Title: s.chapter.Title}
-	for _, t := range s.chapter.Translations {
-		c.Translations = append(c.Translations, domain.TranslationStatus{Translator: t.Translator, TargetLanguage: t.TargetLanguage, Outdated: t.Outdated})
-	}
-	return []domain.ChapterSummary{c}, s.err
-}
-func (s *volumeStub) TranslationSource(context.Context, int64) (*domain.Chapter, error) {
-	return &s.chapter, s.err
+func (s *volumeStub) Reparse(context.Context, int64) (*usecase.PublishedVolume, error) {
+	return &s.volume, s.err
 }
 func (s *volumeStub) Chapter(_ context.Context, id int64, translators []string, language string) (*domain.Chapter, error) {
 	c := s.chapter
@@ -100,7 +96,7 @@ func checkJSON(t *testing.T, body, expected string) {
 }
 
 func TestVolumeAuthorizationAndErrors(t *testing.T) {
-	for method, path := range map[string]string{"GET": "/v1/wenku/volume/1", "POST": "/v1/admin/wenku/volume/1/reparse"} {
+	for method, path := range map[string]string{"GET": "/v1/wenku/novel/507f1f77bcf86cd799439011", "POST": "/v1/admin/wenku/volume/1/reparse"} {
 		serveVolume(t, nil, "", httptest.NewRequest(method, path, nil), 401)
 		serveVolume(t, nil, "member", httptest.NewRequest(method, path, nil), 403)
 	}
@@ -118,7 +114,10 @@ func TestVolumeAuthorizationAndErrors(t *testing.T) {
 }
 
 func TestVolumeUploadAndDiagnostics(t *testing.T) {
-	s := &volumeStub{volume: domain.Volume{ID: 9007199254740993, ChapterCount: 1, Source: domain.Source{Name: "book.txt", Path: "private", Size: 6}}}
+	s := &volumeStub{volume: usecase.PublishedVolume{
+		Volume:       domain.Volume{ID: 9007199254740993, Source: domain.Source{Name: "book.txt", Path: "private", Size: 6}},
+		ChapterCount: 1,
+	}}
 	var body bytes.Buffer
 	form := multipart.NewWriter(&body)
 	file, err := form.CreateFormFile("file", "book.txt")
@@ -128,20 +127,23 @@ func TestVolumeUploadAndDiagnostics(t *testing.T) {
 	io.WriteString(file, "本文")
 	form.WriteField("language", "ja")
 	form.WriteField("title", "本")
+	form.WriteField("novelId", "507f1f77bcf86cd799439011")
 	form.Close()
 	req := httptest.NewRequest("POST", "/v1/wenku/volume", &body)
 	req.Header.Set("Content-Type", form.FormDataContentType())
 	const want = `{"id":"9007199254740993","title":"","language":"","chapterCount":1,"originalFilename":"book.txt","size":6,"parserVersion":0,"warnings":[]}`
 	checkJSON(t, serveVolume(t, s, "admin", req, 201), want)
 	path := "/wenku/volume/9007199254740993"
-	checkJSON(t, serveVolume(t, s, "admin", httptest.NewRequest("GET", "/v1"+path, nil), 200), want)
+	for _, old := range []string{path, path + "/chapter", "/wenku/chapter/2/translation-source"} {
+		serveVolume(t, s, "admin", httptest.NewRequest("GET", "/v1"+old, nil), 404)
+	}
 	serveVolume(t, s, "admin", httptest.NewRequest("GET", "/v1/admin"+path+"/import", nil), 404)
 	checkJSON(t, serveVolume(t, s, "admin", httptest.NewRequest("POST", "/v1/admin"+path+"/reparse", nil), 200), want)
 }
 
 func TestChapterViewsAndTranslation(t *testing.T) {
 	s := &volumeStub{chapter: domain.Chapter{
-		ID: 2, VolumeID: 1, NextID: 3, Title: "本", TextHash: "hash",
+		ID: 2, VolumeID: 1, LegacyNovelID: "507f1f77bcf86cd799439011", NextID: 3, Title: "本", TextHash: "hash",
 		Content: domain.Content{Version: 1, Blocks: []domain.Block{
 			{ID: "a", Type: domain.BlockHeading, Text: "一"}, {ID: "b", Type: domain.BlockImage, URL: "/image", Width: 8, Height: 9}, {ID: "c", Type: domain.BlockParagraph, Text: "文"},
 		}},
@@ -153,16 +155,12 @@ func TestChapterViewsAndTranslation(t *testing.T) {
 	get := func(path string) string {
 		return serveVolume(t, s, "admin", httptest.NewRequest("GET", "/v1/wenku"+path, nil), 200)
 	}
-	checkJSON(t, get("/volume/1/chapter"), `{"volumeId":"1","chapters":[{"id":"2","position":0,"title":"本","charCount":0,"translations":[
-		{"translator":"gpt","targetLanguage":"zh","outdated":true},{"translator":"sakura","targetLanguage":"zh","outdated":false}]}]}`)
-	const chapter = `{"id":"2","volumeId":"1","prevId":null,"nextId":"3","title":"本","content":{"version":1,"blocks":[
+	const chapter = `{"id":"2","volumeId":"1","novelId":"507f1f77bcf86cd799439011","volumeTitle":"","textHash":"hash","prevId":null,"nextId":"3","title":"本","content":{"version":1,"blocks":[
 		{"id":"a","type":"heading","text":"一"},{"id":"b","type":"image","url":"/image","width":8,"height":9},{"id":"c","type":"paragraph","text":"文"}]},
 		"translations":`
 	checkJSON(t, get("/chapter/2"), chapter+`{}}`)
 	checkJSON(t, get("/chapter/2?translators=gpt,sakura&targetLanguage=zh"), chapter+`{"gpt":{"outdated":true},
 		"sakura":{"outdated":false,"targetLanguage":"zh","title":"书","content":{"version":1,"texts":{"c":"文本"}}}}}`)
-	checkJSON(t, get("/chapter/2/translation-source"), `{"chapterId":"2","title":"本","textHash":"hash","blocks":[
-		{"id":"a","type":"heading","text":"一"},{"id":"c","type":"paragraph","text":"文"}]}`)
 	req := httptest.NewRequest("PUT", "/v1/wenku/chapter/2/translation/gpt", strings.NewReader(`{"sourceTextHash":"hash","content":{"version":1,"texts":{"c":"文本"}}}`))
 	req.Header.Set("Content-Type", "application/json")
 	serveVolume(t, s, "admin", req, 204)

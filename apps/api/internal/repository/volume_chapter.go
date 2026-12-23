@@ -13,12 +13,15 @@ import (
 
 type chapterRow struct {
 	model.WenkuChapter
+	LegacyNovelID  string
+	VolumeTitle    string
 	PrevID, NextID int64
 	Translations   []model.WenkuChapterTranslation
 }
 
 func (row chapterRow) chapter() (*domain.Chapter, error) {
 	c := domain.Chapter{
+		LegacyNovelID: row.LegacyNovelID, VolumeTitle: row.VolumeTitle,
 		ID: row.ID, VolumeID: row.VolumeID, Position: int(row.Position), SourceKey: row.SourceKey,
 		Title: row.Title, CharCount: int(row.CharCount), TextHash: row.TextHash,
 		PrevID: row.PrevID, NextID: row.NextID,
@@ -39,23 +42,35 @@ func (row chapterRow) chapter() (*domain.Chapter, error) {
 	return &c, nil
 }
 
-func (r *volumeRepository) List(ctx context.Context, id int64) ([]domain.ChapterSummary, error) {
+func (r *volumeRepository) ListByLegacyNovel(ctx context.Context, legacyNovelID string) ([]domain.VolumeDirectory, error) {
+	w, l := table.WenkuVolume, table.WenkuLegacyVolume
 	c, t := table.WenkuChapter, table.WenkuChapterTranslation
-	db := executor(ctx, r.db)
-	// Keep both chapter and translation JSON out of the table of contents.
-	stmt := SELECT(c.ID, c.Position, c.Title, c.CharCount, c.TextHash,
+	// Fetch both levels without loading chapter or translation JSON.
+	stmt := SELECT(w.ID, w.Title, w.Language, c.ID, c.Position, c.Title, c.CharCount, c.TextHash,
 		t.ChapterID, t.Translator, t.TargetLanguage, t.SourceTextHash).
-		FROM(c.LEFT_JOIN(t, t.ChapterID.EQ(c.ID))).
-		WHERE(c.VolumeID.EQ(Int64(id)).AND(c.ArchivedAt.IS_NULL())).
-		ORDER_BY(c.Position.ASC(), t.Translator.ASC(), t.TargetLanguage.ASC())
-	var rows []chapterRow
-	if err := stmt.QueryContext(ctx, db, &rows); err != nil {
-		return nil, storageError(err, "volume.List")
+		FROM(w.INNER_JOIN(l, l.VolumeID.EQ(w.ID)).
+			INNER_JOIN(c, c.VolumeID.EQ(w.ID).AND(c.ArchivedAt.IS_NULL())).
+			LEFT_JOIN(t, t.ChapterID.EQ(c.ID))).
+		WHERE(l.LegacyNovelID.EQ(String(legacyNovelID))).
+		ORDER_BY(w.Position.ASC().NULLS_LAST(), w.ID.ASC(), c.Position.ASC(), t.Translator.ASC(), t.TargetLanguage.ASC())
+	var rows []struct {
+		model.WenkuVolume
+		Chapters []chapterRow
 	}
-	// Volumes and their non-empty chapter list are always committed together.
-	if len(rows) == 0 {
-		return nil, ErrNotFound
+	if err := stmt.QueryContext(ctx, executor(ctx, r.db), &rows); err != nil {
+		return nil, storageError(err, "volume.ListByLegacyNovel")
 	}
+	volumes := make([]domain.VolumeDirectory, len(rows))
+	for i, row := range rows {
+		volumes[i] = domain.VolumeDirectory{
+			ID: row.ID, Title: row.Title, Language: row.Language,
+			Chapters: chapterSummaries(row.Chapters),
+		}
+	}
+	return volumes, nil
+}
+
+func chapterSummaries(rows []chapterRow) []domain.ChapterSummary {
 	chapters := make([]domain.ChapterSummary, len(rows))
 	for i, row := range rows {
 		chapter := domain.ChapterSummary{ID: row.ID, Position: int(row.Position), Title: row.Title, CharCount: int(row.CharCount)}
@@ -66,7 +81,7 @@ func (r *volumeRepository) List(ctx context.Context, id int64) ([]domain.Chapter
 		}
 		chapters[i] = chapter
 	}
-	return chapters, nil
+	return chapters
 }
 
 func (r *volumeRepository) Chapter(ctx context.Context, id int64, translators []string, language string) (*domain.Chapter, error) {
@@ -76,15 +91,18 @@ func (r *volumeRepository) Chapter(ctx context.Context, id int64, translators []
 	prev := SELECT(other.ID).FROM(other).WHERE(active.AND(other.Position.LT(c.Position))).ORDER_BY(other.Position.DESC()).LIMIT(1)
 	next := SELECT(other.ID).FROM(other).WHERE(active.AND(other.Position.GT(c.Position))).ORDER_BY(other.Position.ASC()).LIMIT(1)
 	prevID, nextID := IntExp(prev).AS("chapter_row.prev_id"), IntExp(next).AS("chapter_row.next_id")
-	stmt := SELECT(c.AllColumns, prevID, nextID).FROM(c)
+	w, l := table.WenkuVolume, table.WenkuLegacyVolume
+	from := c.INNER_JOIN(w, c.VolumeID.EQ(w.ID)).INNER_JOIN(l, l.VolumeID.EQ(w.ID))
+	columns := ProjectionList{c.AllColumns, prevID, nextID, w.Title.AS("chapter_row.volume_title"), l.LegacyNovelID.AS("chapter_row.legacy_novel_id")}
+	stmt := SELECT(columns).FROM(from)
 	if len(translators) > 0 {
 		names := make([]Expression, len(translators))
 		for i, name := range translators {
 			names[i] = String(name)
 		}
 		match := t.ChapterID.EQ(c.ID).AND(t.TargetLanguage.EQ(String(language))).AND(t.Translator.IN(names...))
-		stmt = SELECT(c.AllColumns, prevID, nextID, t.AllColumns).
-			FROM(c.LEFT_JOIN(t, match)).ORDER_BY(t.Translator.ASC())
+		stmt = SELECT(columns, t.AllColumns).
+			FROM(from.LEFT_JOIN(t, match)).ORDER_BY(t.Translator.ASC())
 	}
 	var row chapterRow
 	if err := stmt.WHERE(c.ID.EQ(Int64(id)).AND(c.ArchivedAt.IS_NULL())).QueryContext(ctx, executor(ctx, r.db), &row); err != nil {
@@ -93,26 +111,16 @@ func (r *volumeRepository) Chapter(ctx context.Context, id int64, translators []
 	return row.chapter()
 }
 
-func (r *volumeRepository) TranslationSource(ctx context.Context, id int64) (*domain.Chapter, error) {
-	return r.translationSource(ctx, id, false)
-}
-
 func (r *volumeRepository) LockChapter(ctx context.Context, id int64) (*domain.Chapter, error) {
-	return r.translationSource(ctx, id, true)
-}
-
-func (r *volumeRepository) translationSource(ctx context.Context, id int64, lock bool) (*domain.Chapter, error) {
-	c := table.WenkuChapter
-	stmt := SELECT(c.ID, c.Title, c.TextHash, c.Content).FROM(c).WHERE(c.ID.EQ(Int64(id)).AND(c.ArchivedAt.IS_NULL()))
-	if lock {
-		if _, err := requireTransaction(ctx, r.db); err != nil {
-			return nil, err
-		}
-		stmt = stmt.FOR(UPDATE())
+	db, err := requireTransaction(ctx, r.db)
+	if err != nil {
+		return nil, err
 	}
+	c := table.WenkuChapter
+	stmt := SELECT(c.ID, c.Title, c.TextHash, c.Content).FROM(c).WHERE(c.ID.EQ(Int64(id)).AND(c.ArchivedAt.IS_NULL())).FOR(UPDATE())
 	var row chapterRow
-	if err := stmt.QueryContext(ctx, executor(ctx, r.db), &row); err != nil {
-		return nil, storageError(err, "volume.TranslationSource")
+	if err := stmt.QueryContext(ctx, db, &row); err != nil {
+		return nil, storageError(err, "volume.LockChapter")
 	}
 	return row.chapter()
 }

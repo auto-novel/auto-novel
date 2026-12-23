@@ -13,5 +13,6 @@ func UseSchema(schema string) {
 	Banner = Banner.FromSchema(schema)
 	WenkuChapter = WenkuChapter.FromSchema(schema)
 	WenkuChapterTranslation = WenkuChapterTranslation.FromSchema(schema)
+	WenkuLegacyVolume = WenkuLegacyVolume.FromSchema(schema)
 	WenkuVolume = WenkuVolume.FromSchema(schema)
 }

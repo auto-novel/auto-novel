@@ -12,15 +12,7 @@ import (
 	"github.com/go-chi/render"
 )
 
-func (h *volumeHandler) listChapters(w http.ResponseWriter, r *http.Request) error {
-	id, err := httpx.ParseParamPositiveInt(r, "id", "卷 ID")
-	if err != nil {
-		return err
-	}
-	chapters, err := h.uc.List(r.Context(), id)
-	if err != nil {
-		return transportError(err)
-	}
+func chapterItems(chapters []domain.ChapterSummary) []render.M {
 	items := make([]render.M, len(chapters))
 	for i, c := range chapters {
 		translations := make([]render.M, len(c.Translations))
@@ -32,8 +24,7 @@ func (h *volumeHandler) listChapters(w http.ResponseWriter, r *http.Request) err
 			"charCount": c.CharCount, "translations": translations,
 		}
 	}
-	render.JSON(w, r, render.M{"volumeId": decimalID(id), "chapters": items})
-	return nil
+	return items
 }
 
 func adjacentID(id int64) *string {
@@ -69,29 +60,11 @@ func (h *volumeHandler) getChapter(w http.ResponseWriter, r *http.Request) error
 		}
 	}
 	render.JSON(w, r, render.M{
+		"novelId": c.LegacyNovelID, "volumeTitle": c.VolumeTitle, "textHash": c.TextHash,
 		"id": decimalID(c.ID), "volumeId": decimalID(c.VolumeID), "title": c.Title,
 		"prevId": adjacentID(c.PrevID), "nextId": adjacentID(c.NextID),
 		"content": c.Content, "translations": translations,
 	})
-	return nil
-}
-
-func (h *volumeHandler) translationSource(w http.ResponseWriter, r *http.Request) error {
-	id, err := httpx.ParseParamPositiveInt(r, "id", "章节 ID")
-	if err != nil {
-		return err
-	}
-	c, err := h.uc.TranslationSource(r.Context(), id)
-	if err != nil {
-		return transportError(err)
-	}
-	blocks := make([]render.M, 0, len(c.Content.Blocks))
-	for _, b := range c.Content.Blocks {
-		if b.Translatable() {
-			blocks = append(blocks, render.M{"id": b.ID, "type": b.Type, "text": b.Text})
-		}
-	}
-	render.JSON(w, r, render.M{"chapterId": decimalID(c.ID), "title": c.Title, "textHash": c.TextHash, "blocks": blocks})
 	return nil
 }
 

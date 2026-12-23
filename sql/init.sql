@@ -28,6 +28,7 @@ create table if not exists wenku_volume
 (
     id               bigint generated always as identity primary key,
     novel_id         bigint,
+    position         integer check (position >= 0),
     title            text        not null,
     language         text        not null,
     source_name      text        not null,
@@ -42,6 +43,15 @@ create table if not exists wenku_volume
 );
 
 comment on table wenku_volume is '文库卷原文件及最近一次成功解析的信息';
+
+create table if not exists wenku_legacy_volume
+(
+    volume_id       bigint primary key references wenku_volume on delete cascade,
+    legacy_novel_id text not null
+);
+
+comment on table wenku_legacy_volume is '文库小说迁移前，记录 MongoDB 小说 ID 和新卷的关联';
+create index if not exists wenku_legacy_volume_novel on wenku_legacy_volume (legacy_novel_id);
 
 create table if not exists wenku_chapter
 (

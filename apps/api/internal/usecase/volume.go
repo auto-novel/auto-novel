@@ -13,6 +13,7 @@ import (
 	"io"
 	"log/slog"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"sync"
 	"time"
@@ -91,26 +92,21 @@ func NewVolumeUsecase(tx repository.TransactionRunner, repo repository.VolumeRep
 	return &VolumeUsecase{tx: tx, repo: repo, files: files, images: images}
 }
 
-func (u *VolumeUsecase) Get(ctx context.Context, id int64) (*domain.Volume, error) {
-	v, err := u.repo.Get(ctx, id)
-	return v, volumeError(err, "Get")
+type PublishedVolume struct {
+	domain.Volume
+	ChapterCount int
 }
 
-func (u *VolumeUsecase) Reparse(ctx context.Context, id int64) (*domain.Volume, error) {
+func (u *VolumeUsecase) Reparse(ctx context.Context, id int64) (*PublishedVolume, error) {
 	if _, busy := u.reparsing.LoadOrStore(id, struct{}{}); busy {
 		return nil, Conflict(CodeVolumeConflict, "卷正在重新解析")
 	}
 	defer u.reparsing.Delete(id)
-	v, err := u.Get(ctx, id)
+	v, err := u.repo.Get(ctx, id)
 	if err != nil {
-		return nil, err
+		return nil, volumeError(err, "Get")
 	}
-	return u.process(ctx, *v)
-}
-
-func (u *VolumeUsecase) List(ctx context.Context, id int64) ([]domain.ChapterSummary, error) {
-	chapters, err := u.repo.List(ctx, id)
-	return chapters, volumeError(err, "List")
+	return u.process(ctx, *v, "")
 }
 
 func (u *VolumeUsecase) Chapter(ctx context.Context, id int64, translators []string, language string) (*domain.Chapter, error) {
@@ -138,11 +134,6 @@ func (u *VolumeUsecase) Chapter(ctx context.Context, id int64, translators []str
 	return c, nil
 }
 
-func (u *VolumeUsecase) TranslationSource(ctx context.Context, id int64) (*domain.Chapter, error) {
-	c, err := u.repo.TranslationSource(ctx, id)
-	return c, chapterError(err, "TranslationSource")
-}
-
 func (u *VolumeUsecase) Translate(ctx context.Context, id int64, t domain.Translation) error {
 	err := u.tx.WithinTransaction(ctx, func(txCtx context.Context) error {
 		chapter, err := u.repo.LockChapter(txCtx, id)
@@ -157,22 +148,52 @@ func (u *VolumeUsecase) Translate(ctx context.Context, id int64, t domain.Transl
 	return chapterError(err, "Translate")
 }
 
-func (u *VolumeUsecase) Upload(ctx context.Context, name, title, language string, r io.Reader) (*domain.Volume, error) {
-	if language != "ja" && language != "zh" {
+var mongoObjectID = regexp.MustCompile(`^[0-9a-fA-F]{24}$`)
+
+func normalizeLegacyNovelID(novelID string) (string, error) {
+	if !mongoObjectID.MatchString(novelID) {
+		return "", Invalid(CodeVolumeInvalid, "小说 ID 无效")
+	}
+	return strings.ToLower(novelID), nil
+}
+
+func (u *VolumeUsecase) ListByNovel(ctx context.Context, novelID string) ([]domain.VolumeDirectory, error) {
+	legacyNovelID, err := normalizeLegacyNovelID(novelID)
+	if err != nil {
+		return nil, err
+	}
+	volumes, err := u.repo.ListByLegacyNovel(ctx, legacyNovelID)
+	return volumes, volumeError(err, "ListByNovel")
+}
+
+type UploadVolumeInput struct {
+	Filename string
+	Title    string
+	Language string
+	NovelID  string
+}
+
+func (u *VolumeUsecase) Upload(ctx context.Context, input UploadVolumeInput, r io.Reader) (*PublishedVolume, error) {
+	legacyNovelID, err := normalizeLegacyNovelID(input.NovelID)
+	if err != nil {
+		return nil, err
+	}
+	if input.Language != "ja" && input.Language != "zh" {
 		return nil, Invalid(CodeVolumeInvalid, "language 必须为 ja 或 zh")
 	}
-	title = strings.TrimSpace(title)
+	title := strings.TrimSpace(input.Title)
 	if title == "" {
-		title = strings.TrimSpace(strings.TrimSuffix(filepath.Base(name), filepath.Ext(name)))
+		name := filepath.Base(input.Filename)
+		title = strings.TrimSpace(strings.TrimSuffix(name, filepath.Ext(name)))
 	}
 	if title == "" {
 		return nil, Invalid(CodeVolumeInvalid, "卷标题不能为空")
 	}
-	src, err := u.files.Save(name, r)
+	src, err := u.files.Save(input.Filename, r)
 	if err != nil {
 		return nil, volumeError(err, "SaveSource")
 	}
-	return u.process(ctx, domain.Volume{Title: title, Language: language, Source: src})
+	return u.process(ctx, domain.Volume{Title: title, Language: input.Language, Source: src}, legacyNovelID)
 }
 
 func (u *VolumeUsecase) parse(ctx context.Context, src domain.Source) (*preparedVolume, error) {
@@ -197,7 +218,7 @@ func (u *VolumeUsecase) parse(ctx context.Context, src domain.Source) (*prepared
 	return prepare(ctx, volumeKey, parsed)
 }
 
-func (u *VolumeUsecase) process(parent context.Context, v domain.Volume) (*domain.Volume, error) {
+func (u *VolumeUsecase) process(parent context.Context, v domain.Volume, legacyNovelID string) (*PublishedVolume, error) {
 	create := v.ID == 0
 	// Once the callback succeeds, a lost COMMIT response does not imply rollback.
 	discard := create
@@ -214,13 +235,18 @@ func (u *VolumeUsecase) process(parent context.Context, v domain.Volume) (*domai
 	if err != nil {
 		return nil, volumeError(err, "Parse")
 	}
-	v.ParserVersion, v.Warnings, v.ChapterCount = parserVersion, p.Warnings, len(p.Chapters)
+	v.ParserVersion, v.Warnings = parserVersion, p.Warnings
 	if err := u.uploadImages(ctx, p.images); err != nil {
 		return nil, volumeError(err, "UploadImages")
 	}
 	err = u.tx.WithinTransaction(ctx, func(txCtx context.Context) error {
 		if err := u.repo.SaveVolume(txCtx, &v); err != nil {
 			return err
+		}
+		if create {
+			if err := u.repo.LinkLegacyNovel(txCtx, v.ID, legacyNovelID); err != nil {
+				return err
+			}
 		}
 		if err := u.repo.ReplaceContent(txCtx, v.ID, p.Chapters); err != nil {
 			return err
@@ -234,7 +260,7 @@ func (u *VolumeUsecase) process(parent context.Context, v domain.Volume) (*domai
 		}
 		return nil, volumeError(err, "Publish")
 	}
-	return &v, nil
+	return &PublishedVolume{Volume: v, ChapterCount: len(p.Chapters)}, nil
 }
 
 type volumeImage struct {

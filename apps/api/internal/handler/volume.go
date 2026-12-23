@@ -10,17 +10,16 @@ import (
 
 	"auto-novel/internal/domain"
 	"auto-novel/internal/httpx"
+	"auto-novel/internal/usecase"
 
 	"github.com/go-chi/chi/v5"
 	"github.com/go-chi/render"
 )
 
 type volumeUsecase interface {
-	Upload(ctx context.Context, name, title, language string, r io.Reader) (*domain.Volume, error)
-	Get(ctx context.Context, id int64) (*domain.Volume, error)
-	Reparse(ctx context.Context, id int64) (*domain.Volume, error)
-	List(ctx context.Context, id int64) ([]domain.ChapterSummary, error)
-	TranslationSource(ctx context.Context, id int64) (*domain.Chapter, error)
+	ListByNovel(ctx context.Context, novelID string) ([]domain.VolumeDirectory, error)
+	Upload(ctx context.Context, input usecase.UploadVolumeInput, r io.Reader) (*usecase.PublishedVolume, error)
+	Reparse(ctx context.Context, id int64) (*usecase.PublishedVolume, error)
 	Chapter(ctx context.Context, id int64, translators []string, language string) (*domain.Chapter, error)
 	Translate(ctx context.Context, id int64, t domain.Translation) error
 }
@@ -34,11 +33,9 @@ func NewVolumeHandler(uc volumeUsecase) *volumeHandler {
 }
 
 func (h *volumeHandler) RegisterRoutes(r chi.Router) {
+	r.Get("/novel/{novelId}", httpx.EH(h.getNovel))
 	r.Post("/volume", httpx.EH(h.upload))
-	r.Get("/volume/{id}", httpx.EH(h.getVolume))
-	r.Get("/volume/{id}/chapter", httpx.EH(h.listChapters))
 	r.Get("/chapter/{id}", httpx.EH(h.getChapter))
-	r.Get("/chapter/{id}/translation-source", httpx.EH(h.translationSource))
 	r.Put("/chapter/{id}/translation/{translator}", httpx.EH(h.translate))
 }
 
@@ -64,7 +61,6 @@ func (h *volumeHandler) upload(w http.ResponseWriter, r *http.Request) error {
 		}
 	}
 	defer r.MultipartForm.RemoveAll()
-	language := r.PostForm.Get("language")
 	files := r.MultipartForm.File["file"]
 	if len(files) != 1 || files[0].Size == 0 {
 		return httpx.BadRequest("请上传一个非空卷文件")
@@ -77,7 +73,12 @@ func (h *volumeHandler) upload(w http.ResponseWriter, r *http.Request) error {
 		return err
 	}
 	defer file.Close()
-	v, err := h.uc.Upload(r.Context(), files[0].Filename, r.PostForm.Get("title"), language, file)
+	v, err := h.uc.Upload(r.Context(), usecase.UploadVolumeInput{
+		Filename: files[0].Filename,
+		Title:    r.PostForm.Get("title"),
+		Language: r.PostForm.Get("language"),
+		NovelID:  r.PostForm.Get("novelId"),
+	}, file)
 	if err != nil {
 		return transportError(err)
 	}
@@ -86,20 +87,23 @@ func (h *volumeHandler) upload(w http.ResponseWriter, r *http.Request) error {
 	return nil
 }
 
-func (h *volumeHandler) getVolume(w http.ResponseWriter, r *http.Request) error {
-	id, err := httpx.ParseParamPositiveInt(r, "id", "卷 ID")
-	if err != nil {
-		return err
-	}
-	v, err := h.uc.Get(r.Context(), id)
+func (h *volumeHandler) getNovel(w http.ResponseWriter, r *http.Request) error {
+	volumes, err := h.uc.ListByNovel(r.Context(), chi.URLParam(r, "novelId"))
 	if err != nil {
 		return transportError(err)
 	}
-	renderVolume(w, r, v)
+	items := make([]render.M, len(volumes))
+	for i, v := range volumes {
+		items[i] = render.M{
+			"id": decimalID(v.ID), "title": v.Title, "language": v.Language,
+			"chapterCount": len(v.Chapters), "chapters": chapterItems(v.Chapters),
+		}
+	}
+	render.JSON(w, r, render.M{"volumes": items})
 	return nil
 }
 
-func renderVolume(w http.ResponseWriter, r *http.Request, v *domain.Volume) {
+func renderVolume(w http.ResponseWriter, r *http.Request, v *usecase.PublishedVolume) {
 	result := render.M{"id": decimalID(v.ID), "title": v.Title, "language": v.Language, "chapterCount": v.ChapterCount}
 	if actor, err := httpx.AuthenticatedPrincipal(r); err == nil && actor.IsAdmin() {
 		warnings := v.Warnings

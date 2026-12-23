@@ -70,6 +70,9 @@ func TestReaderRoundTrip(t *testing.T) {
 	}
 	var body bytes.Buffer
 	form := multipart.NewWriter(&body)
+	if err := form.WriteField("novelId", "507F1F77BCF86CD799439011"); err != nil {
+		t.Fatal(err)
+	}
 	if err := form.WriteField("language", "ja"); err != nil {
 		t.Fatal(err)
 	}
@@ -116,27 +119,51 @@ func TestReaderRoundTrip(t *testing.T) {
 		t.Fatal(count, err)
 	}
 	cdn.offline.Store(false)
-	var v struct{ ID string }
-	if err := json.Unmarshal([]byte(upload(201)), &v); err != nil {
-		t.Fatal(err)
+	type summary struct {
+		ID, Title, Language string
+		ChapterCount        int
+		Chapters            []struct {
+			ID           string
+			Translations []struct {
+				Translator string
+				Outdated   bool
+			}
+		}
 	}
-	path := "/v1/wenku/volume/" + v.ID
+	var v summary
+	if err := json.Unmarshal([]byte(upload(201)), &v); err != nil || v.ChapterCount != 1 || v.Chapters != nil {
+		t.Fatal(err, v)
+	}
+	var legacyID string
+	if err := testDB.QueryRow(`SELECT legacy_novel_id FROM wenku_legacy_volume WHERE volume_id = $1`, v.ID).Scan(&legacyID); err != nil || legacyID != "507f1f77bcf86cd799439011" {
+		t.Fatal(legacyID, err)
+	}
 	get := func(url string) string {
 		return serve(httptest.NewRequest("GET", url, nil), 200)
 	}
-	var toc struct{ Chapters []struct{ ID string } }
-	if err := json.Unmarshal([]byte(get(path+"/chapter")), &toc); err != nil || len(toc.Chapters) != 1 {
-		t.Fatal(err, toc)
+	const novelPath = "/v1/wenku/novel/"
+	directory := func() []summary {
+		t.Helper()
+		var novel struct{ Volumes []summary }
+		if err := json.Unmarshal([]byte(get(novelPath+"507F1F77BCF86CD799439011")), &novel); err != nil {
+			t.Fatal(err)
+		}
+		return novel.Volumes
 	}
-	chapter := "/v1/wenku/chapter/" + toc.Chapters[0].ID
+	volumes := directory()
+	if len(volumes) != 1 || volumes[0].ID != v.ID || len(volumes[0].Chapters) != 1 {
+		t.Fatal(volumes)
+	}
+	chapterID := volumes[0].Chapters[0].ID
+	chapter := "/v1/wenku/chapter/" + chapterID
 	var src struct {
-		TextHash string
-		Blocks   []struct{ ID string }
+		TextHash, NovelID, VolumeTitle string
+		Content                        struct{ Blocks []struct{ ID, Type string } }
 	}
-	if err := json.Unmarshal([]byte(get(chapter+"/translation-source")), &src); err != nil || len(src.Blocks) != 1 {
+	if err := json.Unmarshal([]byte(get(chapter)), &src); err != nil || src.NovelID != legacyID || src.VolumeTitle != "sample" || len(src.Content.Blocks) != 2 || src.Content.Blocks[0].Type != "paragraph" {
 		t.Fatal(err, src)
 	}
-	payload := `{"sourceTextHash":"` + src.TextHash + `","content":{"version":1,"texts":{"` + src.Blocks[0].ID + `":"译文"}}}`
+	payload := `{"sourceTextHash":"` + src.TextHash + `","content":{"version":1,"texts":{"` + src.Content.Blocks[0].ID + `":"译文"}}}`
 	req := httptest.NewRequest("PUT", chapter+"/translation/gpt", strings.NewReader(payload))
 	req.Header.Set("Content-Type", "application/json")
 	serve(req, 204)
@@ -168,11 +195,31 @@ func TestReaderRoundTrip(t *testing.T) {
 	if err := json.Unmarshal([]byte(upload(201)), &other); err != nil {
 		t.Fatal(err)
 	}
-	if err := json.Unmarshal([]byte(get("/v1/wenku/volume/"+other.ID+"/chapter")), &toc); err != nil || len(toc.Chapters) != 1 {
-		t.Fatal(err, toc)
+	serve(httptest.NewRequest("GET", novelPath+"invalid", nil), 400)
+	if got := get(novelPath + "507f1f77bcf86cd799439012"); strings.TrimSpace(got) != `{"volumes":[]}` {
+		t.Fatal(got)
 	}
-	second := get("/v1/wenku/chapter/" + toc.Chapters[0].ID)
+	volumes = directory()
+	if len(volumes) != 2 || volumes[0].ID != v.ID || volumes[1].ID != other.ID {
+		t.Fatal(volumes)
+	}
+	for _, vol := range volumes {
+		if vol.Title != "sample" || vol.Language != "ja" || len(vol.Chapters) != 1 || vol.ChapterCount != len(vol.Chapters) {
+			t.Fatal(vol)
+		}
+	}
+	first, last := volumes[0].Chapters[0], volumes[1].Chapters[0]
+	if first.ID != chapterID || len(first.Translations) != 1 || first.Translations[0].Translator != "gpt" || first.Translations[0].Outdated || len(last.Translations) != 0 {
+		t.Fatal(first, last)
+	}
+	second := get("/v1/wenku/chapter/" + last.ID)
 	if strings.Contains(second, url) || !strings.Contains(second, "/"+hash+".png") {
 		t.Fatalf("expected the same image under a different volume prefix: %s", second)
+	}
+	if _, err := testDB.ExecContext(t.Context(), `UPDATE wenku_volume SET position = 0 WHERE id = $1`, other.ID); err != nil {
+		t.Fatal(err)
+	}
+	if got := directory(); len(got) != 2 || got[0].ID != other.ID || got[1].ID != v.ID {
+		t.Fatalf("expected positioned volume first: %+v", got)
 	}
 }

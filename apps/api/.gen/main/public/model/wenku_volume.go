@@ -13,8 +13,9 @@ import (
 
 // 文库卷原文件及最近一次成功解析的信息
 type WenkuVolume struct {
-	ID            int64  `sql:"primary_key"`
+	ID            int64 `sql:"primary_key"`
 	NovelID       *int64
+	Position      *int32 // 小说内的分卷顺序；未设置时按卷 ID 升序排在末尾
 	Title         string
 	Language      string
 	SourceName    string

@@ -30,9 +30,7 @@ func TestVolumePublication(t *testing.T) {
 		ParserVersion: 1, Warnings: []string{"warning"},
 		Title: "book", Language: "ja", Source: domain.Source{Format: "epub", Path: "source", Size: 1},
 	}
-	if _, err := r.List(ctx, 123); !errors.Is(err, repository.ErrNotFound) {
-		t.Fatal(err)
-	}
+	const legacyID = "507f1f77bcf86cd799439011"
 	chapter := func(key string, pos int, text string, extra ...domain.Block) domain.Chapter {
 		ch := domain.Chapter{
 			SourceKey: key, Position: pos,
@@ -45,8 +43,14 @@ func TestVolumePublication(t *testing.T) {
 	image := domain.Block{ID: "i", Type: domain.BlockImage, Key: "wenku/volume-a/hash.png", Width: 1, Height: 2, Alt: "插图"}
 	publish := func(chapters ...domain.Chapter) error {
 		return txRunner.WithinTransaction(ctx, func(txCtx context.Context) error {
+			create := v.ID == 0
 			if err := r.SaveVolume(txCtx, v); err != nil {
 				return err
+			}
+			if create {
+				if err := r.LinkLegacyNovel(txCtx, v.ID, legacyID); err != nil {
+					return err
+				}
 			}
 			return r.ReplaceContent(txCtx, v.ID, chapters)
 		})
@@ -57,11 +61,19 @@ func TestVolumePublication(t *testing.T) {
 	if got.NovelID == nil || *got.NovelID != novelID {
 		t.Fatalf("novel ID not preserved: %+v", got)
 	}
-	if got.ID != v.ID || got.ChapterCount != 2 || got.ParserVersion == 0 || got.ParserVersion != v.ParserVersion || len(got.Warnings) != 1 {
+	if got.ID != v.ID || got.ParserVersion == 0 || got.ParserVersion != v.ParserVersion || len(got.Warnings) != 1 {
 		t.Fatalf("published: %+v", got)
 	}
-	list, err := r.List(ctx, v.ID)
-	check(err)
+	directory := func() []domain.ChapterSummary {
+		t.Helper()
+		volumes, err := r.ListByLegacyNovel(ctx, legacyID)
+		check(err)
+		if len(volumes) != 1 || volumes[0].ID != v.ID {
+			t.Fatal(volumes)
+		}
+		return volumes[0].Chapters
+	}
+	list := directory()
 	if len(list) != 2 || list[0].CharCount != 2 || list[1].Position != 3 {
 		t.Fatalf("directory: %+v", list)
 	}
@@ -86,8 +98,7 @@ func TestVolumePublication(t *testing.T) {
 	if len(c.Translations) != 1 || c.Translations[0].Content.Texts["p"] != "修订译文" {
 		t.Fatalf("filtered translations: %+v", c)
 	}
-	list, err = r.List(ctx, v.ID)
-	check(err)
+	list = directory()
 	if len(list) != 2 || len(list[0].Translations) != 2 || list[0].Translations[0].Outdated || len(list[1].Translations) != 0 {
 		t.Fatalf("directory: %+v", list)
 	}

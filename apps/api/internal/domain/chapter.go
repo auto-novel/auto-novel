@@ -17,13 +17,20 @@ var (
 )
 
 type Volume struct {
-	ID                          int64
-	NovelID                     *int64
-	Title, Language             string
-	Source                      Source
-	ParserVersion, ChapterCount int
-	Warnings                    []string
+	ID              int64
+	NovelID         *int64
+	Title, Language string
+	Source          Source
+	ParserVersion   int
+	Warnings        []string
 }
+
+type VolumeDirectory struct {
+	ID              int64
+	Title, Language string
+	Chapters        []ChapterSummary
+}
+
 type Source struct {
 	Name, Path, Format, Hash string
 	Size                     int64
@@ -77,6 +84,8 @@ type ChapterSummary struct {
 	Translations        []TranslationStatus
 }
 type Chapter struct {
+	LegacyNovelID              string
+	VolumeTitle                string
 	ID, VolumeID               int64
 	Position, CharCount        int
 	SourceKey, Title, TextHash string

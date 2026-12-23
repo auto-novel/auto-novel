@@ -49,7 +49,7 @@ func TestMain(m *testing.M) {
 func resetDatabase(t *testing.T) {
 	t.Helper()
 	if _, err := testDB.ExecContext(t.Context(), `TRUNCATE banner, wenku_chapter_translation,
-		wenku_chapter, wenku_volume RESTART IDENTITY`); err != nil {
+		wenku_chapter, wenku_legacy_volume, wenku_volume RESTART IDENTITY`); err != nil {
 		t.Fatal(err)
 	}
 }

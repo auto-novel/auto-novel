@@ -19,7 +19,8 @@ type wenkuVolumeTable struct {
 
 	// Columns
 	ID            postgres.ColumnInteger
-	NovelID       postgres.ColumnInteger // 迁移后关联的文库小说 ID
+	NovelID       postgres.ColumnInteger
+	Position      postgres.ColumnInteger // 小说内的分卷顺序；未设置时按卷 ID 升序排在末尾
 	Title         postgres.ColumnString
 	Language      postgres.ColumnString
 	SourceName    postgres.ColumnString
@@ -74,6 +75,7 @@ func newWenkuVolumeTableImpl(schemaName, tableName, alias string) wenkuVolumeTab
 	var (
 		IDColumn            = postgres.IntegerColumn("id")
 		NovelIDColumn       = postgres.IntegerColumn("novel_id")
+		PositionColumn      = postgres.IntegerColumn("position")
 		TitleColumn         = postgres.StringColumn("title")
 		LanguageColumn      = postgres.StringColumn("language")
 		SourceNameColumn    = postgres.StringColumn("source_name")
@@ -85,8 +87,8 @@ func newWenkuVolumeTableImpl(schemaName, tableName, alias string) wenkuVolumeTab
 		WarningsColumn      = postgres.StringColumn("warnings")
 		CreatedAtColumn     = postgres.TimestampzColumn("created_at")
 		UpdatedAtColumn     = postgres.TimestampzColumn("updated_at")
-		allColumns          = postgres.ColumnList{IDColumn, NovelIDColumn, TitleColumn, LanguageColumn, SourceNameColumn, SourcePathColumn, SourceFormatColumn, SourceHashColumn, SourceSizeColumn, ParserVersionColumn, WarningsColumn, CreatedAtColumn, UpdatedAtColumn}
-		mutableColumns      = postgres.ColumnList{NovelIDColumn, TitleColumn, LanguageColumn, SourceNameColumn, SourcePathColumn, SourceFormatColumn, SourceHashColumn, SourceSizeColumn, ParserVersionColumn, WarningsColumn, CreatedAtColumn, UpdatedAtColumn}
+		allColumns          = postgres.ColumnList{IDColumn, NovelIDColumn, PositionColumn, TitleColumn, LanguageColumn, SourceNameColumn, SourcePathColumn, SourceFormatColumn, SourceHashColumn, SourceSizeColumn, ParserVersionColumn, WarningsColumn, CreatedAtColumn, UpdatedAtColumn}
+		mutableColumns      = postgres.ColumnList{NovelIDColumn, PositionColumn, TitleColumn, LanguageColumn, SourceNameColumn, SourcePathColumn, SourceFormatColumn, SourceHashColumn, SourceSizeColumn, ParserVersionColumn, WarningsColumn, CreatedAtColumn, UpdatedAtColumn}
 		defaultColumns      = postgres.ColumnList{WarningsColumn, CreatedAtColumn, UpdatedAtColumn}
 	)
 
@@ -96,6 +98,7 @@ func newWenkuVolumeTableImpl(schemaName, tableName, alias string) wenkuVolumeTab
 		//Columns
 		ID:            IDColumn,
 		NovelID:       NovelIDColumn,
+		Position:      PositionColumn,
 		Title:         TitleColumn,
 		Language:      LanguageColumn,
 		SourceName:    SourceNameColumn,

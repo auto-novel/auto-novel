@@ -91,6 +91,22 @@ func (publicationStub) ReplaceContent(context.Context, int64, []domain.Chapter) 
 	return nil
 }
 
+func (publicationStub) LinkLegacyNovel(context.Context, int64, string) error {
+	return nil
+}
+
+func TestUploadRequiresLegacyNovel(t *testing.T) {
+	uc := &VolumeUsecase{}
+	for _, id := range []string{"", "123", "507f1f77bcf86cd79943901z"} {
+		input := UploadVolumeInput{Filename: "book.txt", Language: "ja", NovelID: id}
+		v, err := uc.Upload(t.Context(), input, strings.NewReader("本文"))
+		var app *AppError
+		if v != nil || !errors.As(err, &app) || app.Kind != KindInvalid || app.Code != CodeVolumeInvalid {
+			t.Fatalf("novelId=%q: got %v, %v", id, v, err)
+		}
+	}
+}
+
 func TestUploadSourceLifetime(t *testing.T) {
 	root := t.TempDir()
 	files, err := repository.NewSourceStore(root)
@@ -99,7 +115,8 @@ func TestUploadSourceLifetime(t *testing.T) {
 	}
 	commitErr := errors.New("commit response lost")
 	uc := NewVolumeUsecase(failedCommit{commitErr}, publicationStub{}, files, nil)
-	_, err = uc.Upload(t.Context(), "bad.epub", "", "ja", strings.NewReader("oops"))
+	input := UploadVolumeInput{Filename: "bad.epub", Language: "ja", NovelID: "507f1f77bcf86cd799439011"}
+	_, err = uc.Upload(t.Context(), input, strings.NewReader("oops"))
 	var app *AppError
 	if !errors.As(err, &app) || app.Code != CodeVolumeFormatUnsupported {
 		t.Fatal(err)
@@ -107,7 +124,8 @@ func TestUploadSourceLifetime(t *testing.T) {
 	if entries, err := os.ReadDir(root); err != nil || len(entries) != 0 {
 		t.Fatal(entries, err)
 	}
-	v, err := uc.Upload(t.Context(), "book.txt", "", "ja", strings.NewReader("本文"))
+	input.Filename = "book.txt"
+	v, err := uc.Upload(t.Context(), input, strings.NewReader("本文"))
 	if v != nil || !errors.Is(err, commitErr) {
 		t.Fatal(v, err)
 	}
