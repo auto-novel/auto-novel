@@ -27,22 +27,24 @@ describe('评论操作权限', () => {
     ).toMatchObject({ canEdit: false, canDelete: false, canReply: true });
   });
 
-  it('其他用户只能回复、拉黑；评论锁定或无小说访问权限时不能回复', () => {
+  it('其他用户只能回复、拉黑、举报；评论锁定或无小说访问权限时不能回复', () => {
     const viewer = { ...owner, userId: 2 };
     expect(getCommentPermissions(comment, viewer, created)).toMatchObject({
       canReply: true,
       canEdit: false,
       canDelete: false,
       canBlockAuthor: true,
+      canReport: true,
       canModerateAuthor: false,
     });
     expect(
       getCommentPermissions(comment, { ...viewer, canReply: false }, created)
         .canReply,
     ).toBe(false);
-    expect(getCommentPermissions(comment, owner, created).canBlockAuthor).toBe(
-      false,
-    );
+    expect(getCommentPermissions(comment, owner, created)).toMatchObject({
+      canBlockAuthor: false,
+      canReport: false,
+    });
   });
 
   it('未登录用户只能复制已发布评论，不能触发写操作', () => {
@@ -57,6 +59,7 @@ describe('评论操作权限', () => {
       canEdit: false,
       canDelete: false,
       canBlockAuthor: false,
+      canReport: false,
       canModerateAuthor: false,
       showActions: true,
     });

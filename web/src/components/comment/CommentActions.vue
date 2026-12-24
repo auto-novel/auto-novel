@@ -4,6 +4,7 @@ import { MoreVertOutlined } from '@vicons/material';
 import type { Comment } from '@novelia/web-kit';
 import {
   copyToClipboard,
+  ReportDialog,
   UserBlacklistDialog,
   UserModerationDialog,
   XConfirmDialog,
@@ -11,6 +12,7 @@ import {
   Toast,
 } from '@novelia/web-kit';
 
+import { CommentApi } from '@/api';
 import { CommentRepo } from '@/repos';
 import { useWhoamiStore } from '@/stores';
 import {
@@ -60,6 +62,7 @@ const submitting = ref(false);
 const copying = ref(false);
 const confirmationAction = ref<'delete' | 'hide'>();
 const blacklistOpen = ref(false);
+const reportOpen = ref(false);
 const userModerationAction = ref<'strike' | 'ban'>();
 const confirmation = computed(() =>
   confirmationAction.value === 'delete'
@@ -80,6 +83,13 @@ const evidence = computed(() => {
 // 弹窗按评论重新挂载，回调在本次提交期间始终指向同一条评论。
 const deleteModeratedComment = () =>
   CommentRepo.deleteComment(props.comment.id, props.site, true);
+const createReport = (input: { reason: string; detail?: string }) =>
+  CommentApi.createReport({
+    targetType: 1,
+    targetId: props.comment.id,
+    reason: input.reason,
+    detail: input.detail,
+  });
 watch(
   () => [
     props.comment.id,
@@ -90,6 +100,7 @@ watch(
   () => {
     confirmationAction.value = undefined;
     blacklistOpen.value = false;
+    reportOpen.value = false;
     userModerationAction.value = undefined;
   },
 );
@@ -190,6 +201,14 @@ const menuItems = computed<DropdownMenuItem[][]>(() => {
     });
   if (moderation.length) groups.push(moderation);
   const author: DropdownMenuItem[] = [];
+  if (permissions.value.canReport)
+    author.push({
+      label: '举报评论',
+      disabled: submitting.value,
+      onSelect: () => {
+        reportOpen.value = true;
+      },
+    });
   if (permissions.value.canBlockAuthor)
     author.push({
       label: props.comment.authorBlocked ? '取消屏蔽' : '屏蔽用户',
@@ -287,6 +306,14 @@ const menuItems = computed<DropdownMenuItem[][]>(() => {
     :author-blocked="comment.authorBlocked"
     :set-user-blocked="CommentRepo.setUserBlocked"
     @close="blacklistOpen = false"
+  />
+  <ReportDialog
+    v-if="reportOpen && permissions.canReport"
+    :key="comment.id"
+    :target-label="`评论 #${comment.id}`"
+    :author-id="comment.authorId"
+    :create-report="createReport"
+    @close="reportOpen = false"
   />
   <UserModerationDialog
     v-if="userModerationAction && permissions.canModerateAuthor"
